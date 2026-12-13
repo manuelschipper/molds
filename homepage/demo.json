@@ -1,0 +1,394 @@
+{
+ "recorded_with": "molds 0.1.0",
+ "scenes": [
+  {
+   "id": "one-mold",
+   "panes": [
+    "planner"
+   ],
+   "steps": [
+    {
+     "pane": "planner",
+     "cmd": "molds create \"Ship login rate limiting\"",
+     "out": "work-1\t1\tchanged\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.create",
+       "mold": "work-1",
+       "revision": 1,
+       "actor": "planner"
+      }
+     ]
+    },
+    {
+     "pane": "planner",
+     "cmd": "molds section set work-1 Plan --base-revision 1 --stdin <<< 'Cap failed logins at 5 per minute per IP.'",
+     "out": "work-1\t2\tchanged\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.section_set",
+       "mold": "work-1",
+       "revision": 2,
+       "actor": "planner"
+      }
+     ]
+    },
+    {
+     "pane": "planner",
+     "cmd": "molds show work-1",
+     "out": "<!-- molds:doc v1\nrevision: 2\nstate: \"open\"\n# informational (apply checks id and type, ignores the rest):\nid: \"work-1\"\ntype: \"task\"\nhash: \"sha256:c77368d2f269cbfba7efc56b9e997c6f6ef43b05f6d2ade0e1d4881bc522699b\"\nactor: \"planner\"\ncreated: \"2026-12-07T17:08:18.961842Z\"\nupdated: \"2026-12-07T17:08:19.060467Z\"\n-->\n\n# Ship login rate limiting\n\n<!-- molds:section \"Plan\" -->\nCap failed logins at 5 per minute per IP.\n\n<!-- molds:end -->\n",
+     "exit": 0,
+     "events": []
+    }
+   ]
+  },
+  {
+   "id": "stale-writes",
+   "panes": [
+    "agent-a",
+    "agent-b"
+   ],
+   "steps": [
+    {
+     "pane": "agent-a",
+     "cmd": "molds section set work-1 Plan --base-revision 2 --stdin <<< 'Cap failed logins at 5 per minute per IP; lock out after 20.'",
+     "out": "work-1\t3\tchanged\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.section_set",
+       "mold": "work-1",
+       "revision": 3,
+       "actor": "agent-a"
+      }
+     ]
+    },
+    {
+     "pane": "agent-b",
+     "cmd": "molds section set work-1 Plan --base-revision 2 --stdin <<< 'Cap failed logins at 5 per minute per IP and per account.'",
+     "out": "CAS conflict: base revision 2, current revision 3; since that base the document differs in sections [Plan]; that overlaps this request's guarded writes, so re-read the mold before writing again\n",
+     "exit": 20,
+     "events": []
+    },
+    {
+     "pane": "agent-b",
+     "cmd": "molds show work-1 --section Plan",
+     "out": "Cap failed logins at 5 per minute per IP; lock out after 20.",
+     "exit": 0,
+     "events": []
+    },
+    {
+     "pane": "agent-b",
+     "cmd": "molds section set work-1 Plan --base-revision 3 --stdin <<< 'Cap failed logins at 5 per minute per IP and per account; lock out after 20.'",
+     "out": "work-1\t4\tchanged\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.section_set",
+       "mold": "work-1",
+       "revision": 4,
+       "actor": "agent-b"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "retries",
+   "panes": [
+    "agent-a"
+   ],
+   "steps": [
+    {
+     "pane": "agent-a",
+     "cmd": "molds create \"Add audit log\" --idempotency-key audit-log-1",
+     "out": "work-2\t1\tchanged\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.create",
+       "mold": "work-2",
+       "revision": 1,
+       "actor": "agent-a"
+      }
+     ]
+    },
+    {
+     "pane": "agent-a",
+     "cmd": "molds create \"Add audit log\" --idempotency-key audit-log-1",
+     "out": "work-2\t1\tchanged\treused\n",
+     "exit": 0,
+     "events": []
+    },
+    {
+     "pane": "agent-a",
+     "cmd": "molds create \"Add audit trail\" --idempotency-key audit-log-1",
+     "out": "idempotency key belongs to a different request; an uncertain retry must reuse the exact original request, while a new intent needs a fresh key\n",
+     "exit": 23,
+     "events": []
+    }
+   ]
+  },
+  {
+   "id": "leases",
+   "panes": [
+    "worker-1",
+    "worker-2"
+   ],
+   "steps": [
+    {
+     "pane": "worker-1",
+     "cmd": "molds lease claim work-1 review --ttl 3 --note \"pid 4242 on build-3\"",
+     "out": "d0101b77-bfaf-496a-9125-1411a7e82686\t4\t3\t2026-12-07T17:08:22.910232Z\tlive\tclaimed\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.lease_claim",
+       "mold": "work-1",
+       "revision": null,
+       "actor": "worker-1"
+      }
+     ]
+    },
+    {
+     "pane": "worker-2",
+     "cmd": "molds lease claim work-1 review --ttl 60",
+     "out": "lease is held by \"worker-1\" until 2026-12-07T17:08:22.910232Z (\"pid 4242 on build-3\")\n",
+     "exit": 21,
+     "events": []
+    },
+    {
+     "pane": "worker-1",
+     "cmd": "sleep 4",
+     "out": "",
+     "exit": 0,
+     "events": []
+    },
+    {
+     "pane": "worker-2",
+     "cmd": "molds lease claim work-1 review --ttl 60",
+     "out": "01b5eb13-f300-476c-8a2f-59d4832c9115\t4\t60\t2026-12-07T17:09:24.159707Z\tlive\tclaimed\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.lease_claim",
+       "mold": "work-1",
+       "revision": null,
+       "actor": "worker-2"
+      }
+     ]
+    },
+    {
+     "pane": "worker-1",
+     "cmd": "molds state work-1 review --base-revision 4 --lease \"$TOKEN\"",
+     "out": "lease token is stale, expired, released, or does not apply to this mold\n",
+     "exit": 22,
+     "events": []
+    }
+   ]
+  },
+  {
+   "id": "workflow",
+   "panes": [
+    "lead",
+    "agent-a"
+   ],
+   "steps": [
+    {
+     "pane": "lead",
+     "cmd": "molds states allow open review",
+     "out": "changed\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.states",
+       "mold": null,
+       "revision": null,
+       "actor": "lead"
+      }
+     ]
+    },
+    {
+     "pane": "lead",
+     "cmd": "molds states allow review closed",
+     "out": "changed\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.states",
+       "mold": null,
+       "revision": null,
+       "actor": "lead"
+      }
+     ]
+    },
+    {
+     "pane": "lead",
+     "cmd": "molds states mode restricted",
+     "out": "changed\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.states",
+       "mold": null,
+       "revision": null,
+       "actor": "lead"
+      }
+     ]
+    },
+    {
+     "pane": "agent-a",
+     "cmd": "molds state work-2 closed --base-revision 1",
+     "out": "transition \"open\" -> \"closed\" is not allowed by this mold type's rules\n",
+     "exit": 10,
+     "events": []
+    },
+    {
+     "pane": "agent-a",
+     "cmd": "molds state work-2 review --base-revision 1",
+     "out": "work-2\t2\tchanged\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.state",
+       "mold": "work-2",
+       "revision": 2,
+       "actor": "agent-a"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sql",
+   "panes": [
+    "lead"
+   ],
+   "steps": [
+    {
+     "pane": "lead",
+     "cmd": "molds sql \"select id, state, revision, updated_by from api_v1.molds where project = 'work' order by id\"",
+     "out": "{\"id\":\"work-1\",\"state\":\"open\",\"revision\":4,\"updated_by\":\"agent-b\"}\n{\"id\":\"work-2\",\"state\":\"review\",\"revision\":2,\"updated_by\":\"agent-a\"}\n",
+     "exit": 0,
+     "events": []
+    }
+   ]
+  },
+  {
+   "id": "build",
+   "panes": [
+    "agent",
+    "worker"
+   ],
+   "steps": [
+    {
+     "pane": "agent",
+     "cmd": "molds docs start | head -n 4",
+     "out": "# Start\n\nmolds is a programmable coordination layer for agents, built on Postgres. This\ntopic goes from installation to the first durable mold.\n",
+     "exit": 0,
+     "events": []
+    },
+    {
+     "pane": "agent",
+     "cmd": "molds types add epic",
+     "out": "changed\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.types",
+       "mold": null,
+       "revision": null,
+       "actor": "agent"
+      }
+     ]
+    },
+    {
+     "pane": "agent",
+     "cmd": "molds types edges allow task part-of epic",
+     "out": "changed\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.types",
+       "mold": null,
+       "revision": null,
+       "actor": "agent"
+      }
+     ]
+    },
+    {
+     "pane": "agent",
+     "cmd": "molds create \"Harden login\" --type epic",
+     "out": "work-3\t1\tchanged\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.create",
+       "mold": "work-3",
+       "revision": 1,
+       "actor": "agent"
+      }
+     ]
+    },
+    {
+     "pane": "agent",
+     "cmd": "molds create \"Rate-limit logins\"",
+     "out": "work-4\t1\tchanged\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.create",
+       "mold": "work-4",
+       "revision": 1,
+       "actor": "agent"
+      }
+     ]
+    },
+    {
+     "pane": "agent",
+     "cmd": "molds edge add work-4 part-of work-3",
+     "out": "work-4\t2\tchanged\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.edge_add",
+       "mold": "work-4",
+       "revision": 2,
+       "actor": "agent"
+      }
+     ]
+    },
+    {
+     "pane": "worker",
+     "cmd": "molds lease claim work-4 build",
+     "out": "7b82eb31-3adf-44c8-8b37-1cb0efaf1456\t2\t60\t2026-12-07T17:09:25.485037Z\tlive\tclaimed\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.lease_claim",
+       "mold": "work-4",
+       "revision": null,
+       "actor": "worker"
+      }
+     ]
+    },
+    {
+     "pane": "worker",
+     "cmd": "molds state work-4 review --base-revision 2 --lease \"$TOKEN\"",
+     "out": "work-4\t3\tchanged\n",
+     "exit": 0,
+     "events": [
+      {
+       "type": "core.state",
+       "mold": "work-4",
+       "revision": 3,
+       "actor": "worker"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

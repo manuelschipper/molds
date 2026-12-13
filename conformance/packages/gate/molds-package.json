@@ -1,0 +1,36 @@
+{
+  "name": "gate",
+  "version": "0.1.0",
+  "compatibility": {
+    "core": ">=0.1.0,<0.2.0"
+  },
+  "profile": {
+    "default_config": {},
+    "types": [
+      {
+        "name": "mold",
+        "is_default": true,
+        "transition_mode": "open",
+        "states": [
+          {"name": "open", "is_default": true, "is_initial": true},
+          {"name": "closed", "is_default": false, "is_initial": false}
+        ],
+        "transitions": []
+      }
+    ],
+    "audit": {
+      "command": ["molds-gate", "audit"]
+    },
+    "hooks": {
+      "pre_write": [
+        {
+          "name": "require-result",
+          "command": ["hooks/20-gate-result"]
+        }
+      ]
+    },
+    "docs": {
+      "gate": "README.md"
+    }
+  }
+}

@@ -1,0 +1,454 @@
+#!/usr/bin/env python3
+"""One-way mold relay with deterministic destination writes."""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+from pathlib import Path
+
+
+PACKAGE_ROOT = Path(__file__).resolve().parent
+PACKAGE = json.loads((PACKAGE_ROOT / "molds-package.json").read_text())
+VERSION = PACKAGE["version"]
+COMPATIBILITY = PACKAGE["compatibility"]
+SCHEMA = "ext_relay"
+ORIGIN_FIELD = "ext.relay.origin"
+SNAPSHOT_SECTION = "relay.source"
+
+
+class EventReset(RuntimeError):
+    def __init__(self, start_cursor):
+        super().__init__("event stream reset; relay rebuild required")
+        self.start_cursor = start_cursor
+
+
+def reset_start(stderr):
+    for line in reversed(stderr.splitlines()):
+        try:
+            error = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if error.get("error") == "reset_required":
+            return error.get("start_cursor")
+    return None
+
+
+def run_molds(arguments, *, stdin=None, env=None, cwd=None):
+    result = subprocess.run(
+        [os.environ.get("MOLDS_BIN", "molds"), *arguments, "--json"],
+        input=stdin,
+        env=env,
+        cwd=cwd,
+        text=True,
+        capture_output=True,
+    )
+    if result.returncode:
+        start_cursor = reset_start(result.stderr)
+        if result.returncode == 24 and start_cursor:
+            raise EventReset(start_cursor)
+        raise RuntimeError(result.stderr.strip() or f"molds exited {result.returncode}")
+    return json.loads(result.stdout)["result"]
+
+
+def psql_connection():
+    """Split MOLDS_EXT_URL into a psql argument and a PGPASSWORD value.
+
+    A password on psql's argv is readable by any local process through
+    /proc/<pid>/cmdline, so it travels in the child environment instead.
+    """
+    url = os.environ.get("MOLDS_EXT_URL")
+    if not url:
+        raise RuntimeError("MOLDS_EXT_URL is required")
+    parts = urllib.parse.urlsplit(url)
+    if parts.password is None:
+        return url, None
+    userinfo, _, host = parts.netloc.rpartition("@")
+    user = userinfo.split(":", 1)[0]
+    stripped = parts._replace(netloc=f"{user}@{host}" if user else host)
+    return urllib.parse.urlunsplit(stripped), urllib.parse.unquote(parts.password)
+
+
+def psql(statement, tuples=False):
+    url, password = psql_connection()
+    command = ["psql", url, "-X", "-v", "ON_ERROR_STOP=1"]
+    if tuples:
+        command.extend(["-A", "-t"])
+    env = dict(os.environ, PGPASSWORD=password) if password else None
+    result = subprocess.run(command, input=statement, text=True, capture_output=True, env=env)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip())
+    return result.stdout.strip()
+
+
+def sql_literal(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def schema():
+    return run_molds(["schema"])
+
+
+def selected_project():
+    project = os.environ.get("MOLDS_PROJECT")
+    if not project:
+        raise RuntimeError("MOLDS_PROJECT is required")
+    return project
+
+
+def installation_project():
+    if psql("select to_regclass('ext_relay.installation') is not null;", True) != "t":
+        return None
+    return psql(
+        "select project from ext_relay.installation where singleton;",
+        True,
+    ) or None
+
+
+def bind_installation():
+    project = selected_project()
+    bound = installation_project()
+    if bound and bound != project:
+        raise RuntimeError(f"relay is bound to project {bound!r}, not {project!r}")
+    psql(
+        "insert into ext_relay.installation(singleton,version,project) values "
+        f"(true,{sql_literal(VERSION)},{sql_literal(project)}) "
+        "on conflict(singleton) do update set version=excluded.version,"
+        "project=excluded.project;"
+    )
+    bound = installation_project()
+    if bound != project:
+        raise RuntimeError(f"relay is bound to project {bound!r}, not {project!r}")
+
+
+def require_bound_project():
+    project = selected_project()
+    bound = installation_project()
+    if not bound:
+        raise RuntimeError(
+            "relay is not installed or its installation row lost its project binding; "
+            "run `molds relay install`"
+        )
+    if bound != project:
+        raise RuntimeError(f"relay is bound to project {bound!r}, not {project!r}")
+
+
+def schema_present():
+    return psql(f"select to_regnamespace('{SCHEMA}') is not null;", True) == "t"
+
+
+def require_schema():
+    if schema_present():
+        return
+    raise RuntimeError(
+        f"extension schema {SCHEMA} is missing; an administrator must run: "
+        f'psql "$MOLDS_ADMIN_URL" -X -v ON_ERROR_STOP=1 -f "{PACKAGE_ROOT / "bootstrap.sql"}"'
+    )
+
+
+def install():
+    # `molds schema` fails when molds refuses this database.
+    schema()
+    require_schema()
+    psql((PACKAGE_ROOT / "migrations/001.sql").read_text())
+    bind_installation()
+    print("relay installed")
+
+
+def status(as_json):
+    # `molds schema` fails when molds refuses this database.
+    schema()
+    present = schema_present()
+    bound = installation_project() if present else None
+    project_matches = bound == os.environ.get("MOLDS_PROJECT")
+    health = "ok" if present and project_matches else (
+        "degraded" if present else "not_installed"
+    )
+    result = {
+        "health": health,
+        "version": VERSION,
+        "compatibility": {**COMPATIBILITY, "compatible": True},
+        "residue": [
+            {"kind": "database_schema", "name": SCHEMA, "present": present},
+            {
+                "kind": "project_binding",
+                "name": bound or os.environ.get("MOLDS_PROJECT") or "unknown",
+                "present": project_matches,
+            },
+        ],
+    }
+    print(json.dumps(result, separators=(",", ":")) if as_json else f"{health}\t{VERSION}")
+
+
+def destination():
+    urls = {
+        "MOLDS_DATABASE_URL": os.environ.get("MOLDS_RELAY_URL"),
+        "MOLDS_EXT_URL": os.environ.get("MOLDS_RELAY_EXT_URL"),
+        "MOLDS_RO_URL": os.environ.get("MOLDS_RELAY_RO_URL"),
+        "MOLDS_INSTALLATION_ID": os.environ.get("MOLDS_RELAY_INSTALLATION_ID"),
+    }
+    project = os.environ.get("MOLDS_RELAY_PROJECT")
+    missing = [name for name, value in urls.items() if not value]
+    if missing:
+        raise RuntimeError(f"{', '.join(missing)} are required")
+    if not project:
+        raise RuntimeError("MOLDS_RELAY_PROJECT is required")
+    return urls, project
+
+
+def destination_molds(arguments, *, stdin=None):
+    urls, project = destination()
+    child_env = {
+        key: value for key, value in os.environ.items() if not key.startswith("MOLDS_")
+    }
+    child_env.update(
+        {
+            **urls,
+            "MOLDS_ACTOR": f"relay:{os.environ.get('MOLDS_PROJECT', 'source')}",
+        }
+    )
+    with tempfile.TemporaryDirectory(prefix="molds-relay-destination-") as cwd:
+        return run_molds(
+            ["--project", project, *arguments], stdin=stdin, env=child_env, cwd=cwd
+        )
+
+
+def installation_id():
+    return psql(
+        "select installation_id from ext_relay.installation where singleton;", True
+    )
+
+
+def saved_cursor():
+    return psql("select cursor from ext_relay.cursor where singleton;", True) or None
+
+
+def save_cursor(cursor):
+    psql(
+        "insert into ext_relay.cursor(singleton,cursor) values "
+        f"(true,{sql_literal(cursor)}) on conflict(singleton) do update set "
+        "cursor=excluded.cursor,updated_at=clock_timestamp();"
+    )
+
+
+def mapping(source_project, source_mold):
+    value = psql(
+        "select destination_mold || '|' || source_epoch || '|' || source_revision "
+        "from ext_relay.mappings where source_project="
+        + sql_literal(source_project)
+        + " and source_mold="
+        + sql_literal(source_mold)
+        + ";",
+        True,
+    )
+    if not value:
+        return None
+    destination_mold, epoch, revision = value.split("|", 2)
+    return destination_mold, epoch, int(revision)
+
+
+def source_mold(mold):
+    project = os.environ["MOLDS_PROJECT"]
+    value = psql(
+        "select row_to_json(source)::text from (select * from api_v1.molds where project="
+        + sql_literal(project)
+        + " and id="
+        + sql_literal(mold)
+        + ") source;",
+        True,
+    )
+    return json.loads(value) if value else None
+
+
+def destination_origin(mold):
+    shown = destination_molds(["show", mold])
+    return shown["document"]["fields"].get(ORIGIN_FIELD), shown["document"]["revision"]
+
+
+def create_destination(source, identity):
+    result = destination_molds(
+        [
+            "create",
+            source["title"],
+            "--idempotency-key",
+            f"relay:{identity}:{source['id']}:create",
+        ]
+    )
+    return result["id"]
+
+
+def apply_destination(source, destination_mold, identity, source_epoch):
+    origin, base_revision = destination_origin(destination_mold)
+    wanted_origin = {
+        "installation": identity,
+        "project": source["project"],
+        "mold": source["id"],
+        "epoch": source_epoch,
+        "revision": source["revision"],
+    }
+    if origin == wanted_origin:
+        return
+    snapshot = json.dumps(source, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    operations = [
+        {
+            "op": "title_set",
+            "id": destination_mold,
+            "title": source["title"],
+            "base_revision": base_revision,
+        },
+        {
+            "op": "section_set",
+            "id": destination_mold,
+            "section": SNAPSHOT_SECTION,
+            "content": snapshot,
+            "base_revision": base_revision,
+        },
+        {
+            "op": "field_set",
+            "id": destination_mold,
+            "key": ORIGIN_FIELD,
+            "value": wanted_origin,
+            "base_revision": base_revision,
+        },
+    ]
+    destination_molds(
+        [
+            "batch",
+            "--stdin",
+            "--idempotency-key",
+            f"relay:{identity}:{source['id']}:epoch:{source_epoch}:"
+            f"revision:{source['revision']}",
+        ],
+        stdin=json.dumps(operations),
+    )
+
+
+def commit_mapping(source, destination_mold, source_epoch, cursor):
+    _, destination_project = destination()
+    psql(
+        "begin; insert into ext_relay.mappings("
+        "source_project,source_mold,destination_project,destination_mold,"
+        "source_epoch,source_revision"
+        ") values ("
+        f"{sql_literal(source['project'])},{sql_literal(source['id'])},"
+        f"{sql_literal(destination_project)},{sql_literal(destination_mold)},"
+        f"{sql_literal(source_epoch)},{source['revision']}) "
+        "on conflict(source_project,source_mold) do update set "
+        "destination_project=excluded.destination_project,"
+        "destination_mold=excluded.destination_mold,"
+        "source_epoch=excluded.source_epoch,"
+        "source_revision=excluded.source_revision,updated_at=clock_timestamp(); "
+        "insert into ext_relay.cursor(singleton,cursor) values "
+        f"(true,{sql_literal(cursor)}) on conflict(singleton) do update set "
+        "cursor=excluded.cursor,updated_at=clock_timestamp(); commit;"
+    )
+
+
+def process_event(event, admission_state, identity):
+    mold_id = event.get("mold")
+    if not mold_id:
+        save_cursor(event["cursor"])
+        return False
+    source = source_mold(mold_id)
+    if not source or ORIGIN_FIELD in source["fields"]:
+        save_cursor(event["cursor"])
+        return False
+    source_epoch = event["cursor"].split(":", 1)[0]
+    current_mapping = mapping(source["project"], source["id"])
+    if (
+        current_mapping
+        and current_mapping[1] == source_epoch
+        and current_mapping[2] >= source["revision"]
+    ):
+        save_cursor(event["cursor"])
+        return False
+    if not current_mapping and admission_state and source["state"] != admission_state:
+        save_cursor(event["cursor"])
+        return False
+    destination_mold = (
+        current_mapping[0] if current_mapping else create_destination(source, identity)
+    )
+    apply_destination(source, destination_mold, identity, source_epoch)
+    commit_mapping(source, destination_mold, source_epoch, event["cursor"])
+    return True
+
+
+def sync_once(admission_state):
+    require_schema()
+    require_bound_project()
+    destination()
+    identity = installation_id()
+    processed = 0
+    while True:
+        cursor = saved_cursor()
+        try:
+            result = run_molds(
+                ["events", "--since", cursor] if cursor else ["events", "--from-start"]
+            )
+        except EventReset as reset:
+            save_cursor(reset.start_cursor)
+            continue
+        for event in result["events"]:
+            processed += process_event(event, admission_state, identity)
+        if not result["has_more"]:
+            save_cursor(result["resume_cursor"])
+            break
+    print(json.dumps({"relayed": processed, "cursor": saved_cursor()}))
+
+
+def watch(admission_state, interval):
+    while True:
+        sync_once(admission_state)
+        time.sleep(interval)
+
+
+def uninstall():
+    require_bound_project()
+    retained = int(psql("select count(*) from ext_relay.mappings;", True)) if schema_present() else 0
+    psql(
+        "begin; drop schema if exists ext_relay cascade; commit;"
+    )
+    print(json.dumps({"removed": SCHEMA, "retained_destination_molds": retained}))
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="molds-relay")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("install")
+    commands.add_parser("upgrade")
+    status_parser = commands.add_parser("status")
+    status_parser.add_argument("--json", action="store_true")
+    sync_parser = commands.add_parser("sync")
+    sync_parser.add_argument("--state")
+    watch_parser = commands.add_parser("watch")
+    watch_parser.add_argument("--state")
+    watch_parser.add_argument("--interval", type=float, default=5)
+    commands.add_parser("uninstall")
+    arguments = parser.parse_args()
+    if arguments.command in ("install", "upgrade"):
+        install()
+    elif arguments.command == "status":
+        status(arguments.json)
+    elif arguments.command == "sync":
+        sync_once(arguments.state)
+    elif arguments.command == "watch":
+        if arguments.interval <= 0:
+            raise ValueError("--interval must be positive")
+        watch(arguments.state, arguments.interval)
+    else:
+        uninstall()
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+    except (KeyError, OSError, RuntimeError, ValueError, json.JSONDecodeError) as error:
+        print(f"molds-relay: {error}", file=sys.stderr)
+        raise SystemExit(1)

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://molds.dev/schema/session-request-v1.json",
+  "title": "molds session request",
+  "type": "object",
+  "required": [
+    "id",
+    "argv"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "At most 128 UTF-8 bytes; unique during this child lifetime."
+    },
+    "argv": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "stdin": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "At most 4 MiB including LF. One UTF-8 JSON object per line. argv uses literal CLI grammar and no executable name; stdin is only accepted with --stdin. events --follow, external execution, and session recursion are unsupported."
+}

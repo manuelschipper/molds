@@ -1,0 +1,101 @@
+/* The docs and news pages: the homepage's kiln-dark palette and fonts, set for long reading.
+   docs_pages.py inlines this file into every page under /docs/ and /news/ and prepends
+   --mark, the clay M the top bar paints. */
+:root{
+  --bg:#151210; --ink:#ECE5D8; --soft:#9C948A; --ember:#FFA43D; --prompt:#E8642A; --well:#0D0B0A;
+  --rule:color-mix(in srgb,var(--ink) 12%,transparent);
+  --play:"Sniglet","Arial Rounded MT Bold","Helvetica Neue",sans-serif;
+  --body:"Karla","Helvetica Neue",Arial,sans-serif;
+  --mono:"Spline Sans Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scrollbar-gutter:stable}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.7 var(--body)}
+a{color:inherit}
+:focus-visible{outline:3px solid var(--ember);outline-offset:3px}
+
+.wrap{max-width:1180px;margin:0 auto;padding:0 clamp(16px,4vw,40px)}
+
+/* the homepage's top bar: the clay M home, then the same three links */
+.bar{display:flex;justify-content:space-between;align-items:center;padding:18px 0;border-bottom:1px solid var(--rule);font:400 14px/1 var(--mono)}
+/* A 44px tap target; the 32px mark is painted by a masked ::before, so the
+   mask does not clip the link's own focus outline. */
+.bar-mark{position:relative;display:block;width:44px;height:44px;margin:-6px;border-radius:8px}
+.bar-mark::before{content:"";position:absolute;inset:6px;background:var(--ink);-webkit-mask:var(--mark) center/contain no-repeat;mask:var(--mark) center/contain no-repeat;transition:background-color .2s}
+.bar-mark:hover::before{background:var(--ember)}
+.bar nav{display:flex;gap:24px}
+/* padding widens each link's tap target to 44px; the negative margin keeps the layout */
+.bar nav a{text-decoration:none;padding:15px 8px;margin:-15px -8px}
+.bar nav a:hover{text-decoration:underline;text-underline-offset:4px}
+.bar nav a[aria-current]{color:var(--ember)}
+
+.layout{display:grid;grid-template-columns:200px minmax(0,1fr);gap:clamp(32px,5vw,64px);padding-top:40px}
+.col{min-width:0;max-width:74ch}
+
+/* the topic list: README.md's order, the current page marked in ember */
+.side{font:400 13px/1 var(--mono)}
+.side nav{position:sticky;top:24px;display:flex;flex-direction:column;max-height:calc(100vh - 48px);overflow-y:auto;scrollbar-width:none}
+.side nav::-webkit-scrollbar{display:none}
+.topics a{display:block;padding:8px 0 8px 14px;border-left:2px solid var(--rule);color:var(--soft);text-decoration:none}
+.topics a:hover{color:var(--ink)}
+.topics a[aria-current]{color:var(--ink);border-left-color:var(--ember)}
+/* on narrow screens the list folds into a disclosure above the page */
+.topics-fold{display:none;margin-bottom:28px;border:1px solid var(--rule);border-radius:10px;background:var(--well);font:400 14px/1 var(--mono)}
+.topics-fold summary{display:flex;justify-content:space-between;gap:12px;min-height:44px;align-items:center;padding:0 16px;cursor:pointer;list-style:none;color:var(--soft)}
+.topics-fold summary::-webkit-details-marker{display:none}
+.topics-fold summary b{margin-left:auto;font-weight:400;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.topics-fold summary::after{content:"+";color:var(--ember)}
+.topics-fold[open] summary::after{content:"−"}
+.topics-fold nav{padding:4px 16px 12px}
+.topics-fold .topics a{padding-block:12px}
+
+.eyebrow{margin:0 0 14px;font:400 12px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
+
+main{overflow-wrap:break-word}
+main h1{margin:0 0 24px;font:400 clamp(32px,4vw,42px)/1.15 var(--play);letter-spacing:.005em;text-wrap:balance}
+main h2{margin:52px 0 14px;padding-top:22px;border-top:1px solid var(--rule);font:700 24px/1.3 var(--body)}
+main h3{margin:34px 0 10px;font:700 19px/1.35 var(--body)}
+main h4{margin:28px 0 8px;font:700 17px/1.4 var(--body);color:var(--soft)}
+main h2,main h3,main h4{scroll-margin-top:24px}
+/* the heading's own link, shown on hover so a section can be shared */
+.anchor{margin-left:.35em;color:var(--ember);text-decoration:none;opacity:0;transition:opacity .15s}
+:is(h2,h3,h4):hover .anchor,.anchor:focus-visible{opacity:1}
+main h1 .anchor{display:none}
+/* a changelog release's date, set apart from its version and kept on one line */
+.release-date{font:400 .72em/1 var(--mono);color:var(--soft);white-space:nowrap}
+main p{margin:0 0 18px}
+main a{text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--ember) 55%,transparent);text-underline-offset:3px}
+main a:hover{color:var(--ember)}
+main ul,main ol{margin:0 0 18px;padding-left:1.4em}
+main li{margin-bottom:6px}
+main li::marker{color:var(--soft)}
+main li>p{margin-bottom:8px}
+main strong{font-weight:700}
+main code{padding:.1em .35em;border:1px solid var(--rule);border-radius:5px;background:var(--well);font:400 .84em/1 var(--mono);overflow-wrap:anywhere;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+/* code blocks and tables scroll inside themselves, never the page */
+main pre{margin:0 0 22px;padding:14px 18px;overflow-x:auto;border:1px solid color-mix(in srgb,var(--ink) 16%,transparent);border-radius:10px;background:var(--well);font:400 13.5px/1.6 var(--mono)}
+main pre code{padding:0;border:0;background:none;font:inherit;overflow-wrap:normal}
+main table{display:block;max-width:100%;overflow-x:auto;margin:0 0 22px;border-collapse:collapse;font-size:15px}
+main th,main td{padding:8px 14px 8px 0;text-align:left;vertical-align:top;border-bottom:1px solid var(--rule)}
+main th{font:400 12px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--soft)}
+main blockquote{margin:0 0 18px;padding-left:16px;border-left:3px solid var(--ember);color:var(--soft)}
+main hr{margin:36px 0;border:0;border-top:1px solid var(--rule)}
+
+/* the homepage's footer links */
+.foot{display:flex;flex-wrap:wrap;gap:22px;margin-top:64px;padding:26px 0 38px;border-top:1px solid var(--rule);font:400 13px/1 var(--mono);color:var(--soft)}
+.foot a{text-decoration:none;padding:16px 11px;margin:-16px -11px}
+.foot .get,.foot a:hover{color:var(--ink)}
+
+@media(max-width:900px){
+  .layout{display:block;padding-top:24px}
+  .side{display:none}
+  .topics-fold{display:block}
+  .col{max-width:none}
+}
+@media(max-width:600px){
+  body{font-size:16px}
+  main h2{margin-top:40px;font-size:21px}
+  main pre{font-size:12.5px;padding:12px 14px}
+}
+@media(hover:none){.anchor{opacity:.55}}

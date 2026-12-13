@@ -1,0 +1,74 @@
+[workspace]
+resolver = "2"
+members = ["crates/molds-contract", "crates/molds-store"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/manuelschipper/molds"
+rust-version = "1.91"
+version = "0.4.2"
+
+[package]
+name = "molds"
+description = "a programmable coordination layer for agents, built on Postgres"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+include = [
+    "/CHANGELOG.md",
+    "/crates/molds-cli/src/**",
+    "/crates/molds-cli/tests/**",
+    "/docs/**",
+    "/LICENSE",
+    "/README.md",
+]
+
+[dependencies]
+clap = { version = "4.6.4", features = ["derive"] }
+directories = "6.0.0"
+fs2 = "0.4.3"
+getrandom = "0.3"
+jsonschema = { version = "0.48.5", default-features = false }
+libc = "0.2"
+molds-contract = { version = "0.4.2", path = "crates/molds-contract" }
+molds-store = { version = "0.4.2", path = "crates/molds-store" }
+postgres = { version = "0.19", features = ["with-serde_json-1"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
+signal-hook = "0.4.4"
+tempfile = "3"
+thiserror = "2"
+toml = "1.1.3"
+url = "2"
+ureq = { version = "3.3.0", default-features = false, features = ["rustls", "socks-proxy"] }
+whoami = "2.1.2"
+zip = { version = "9.5.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+lzma-rs = "0.3.0"
+tar = "0.4.46"
+
+[[bin]]
+name = "molds"
+path = "crates/molds-cli/src/main.rs"
+
+[lib]
+name = "molds_cli"
+path = "crates/molds-cli/src/lib.rs"
+
+[[test]]
+name = "cli"
+path = "crates/molds-cli/tests/cli.rs"
+
+# Keep dev and test identical so `cargo build`, `cargo run`, and `cargo test`
+# share one artifact set, and keep debuginfo off so linked test binaries stay
+# small. Do not override these through CARGO_PROFILE_* or CARGO_INCREMENTAL
+# environment variables: each distinct value makes Cargo build a full second
+# copy of the workspace under the same target directory.
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0

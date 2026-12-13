@@ -1,0 +1,670 @@
+#!/usr/bin/env python3
+"""Conformance runner built only on the public molds surfaces."""
+
+import argparse
+import hashlib
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import uuid
+from pathlib import Path
+
+PACKAGE = json.loads(Path(__file__).resolve().with_name("molds-package.json").read_text())
+VERSION = PACKAGE["version"]
+COMPATIBILITY = PACKAGE["compatibility"]
+SCHEMA = "ext_runner"
+PURPOSE = "runner.build"
+STATES = ("review", "failed")
+# The extension event finish_attempt emits for each outcome state.
+RUNNER_OUTCOME_EVENT_TYPES = {"review": "ext.runner.review", "failed": "ext.runner.failed"}
+TRANSITIONS = (("open", "review"), ("open", "failed"))
+
+
+def molds(arguments, stdin=None):
+    command = [os.environ.get("MOLDS_BIN", "molds"), *arguments, "--json"]
+    result = subprocess.run(command, input=stdin, text=True, capture_output=True)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or f"molds exited {result.returncode}")
+    return json.loads(result.stdout)["result"]
+
+
+def psql_connection():
+    """Split MOLDS_EXT_URL into a psql argument and a PGPASSWORD value.
+
+    A password on psql's argv is readable by any local process through
+    /proc/<pid>/cmdline, so it travels in the child environment instead.
+    """
+    url = os.environ.get("MOLDS_EXT_URL")
+    if not url:
+        raise RuntimeError("MOLDS_EXT_URL is required")
+    parts = urllib.parse.urlsplit(url)
+    if parts.password is None:
+        return url, None
+    userinfo, _, host = parts.netloc.rpartition("@")
+    user = userinfo.split(":", 1)[0]
+    stripped = parts._replace(netloc=f"{user}@{host}" if user else host)
+    return urllib.parse.urlunsplit(stripped), urllib.parse.unquote(parts.password)
+
+
+def psql(sql, tuples=False):
+    url, password = psql_connection()
+    command = ["psql", url, "-X", "-q", "-v", "ON_ERROR_STOP=1"]
+    if tuples:
+        command.extend(["-A", "-t"])
+    env = dict(os.environ, PGPASSWORD=password) if password else None
+    result = subprocess.run(command, input=sql, text=True, capture_output=True, env=env)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip())
+    return result.stdout.strip()
+
+
+def schema():
+    # The runner manages the states of the project's default type.
+    return next(item for item in molds(["schema"])["types"] if item["is_default"])
+
+
+def selected_project():
+    project = os.environ.get("MOLDS_PROJECT")
+    if not project:
+        raise RuntimeError("MOLDS_PROJECT is required")
+    return project
+
+
+def installation_project():
+    if psql("select to_regclass('ext_runner.installation') is not null;", True) != "t":
+        return None
+    return psql(
+        "select project from ext_runner.installation where singleton;",
+        True,
+    ) or None
+
+
+def bind_installation():
+    project = selected_project()
+    bound = installation_project()
+    if bound and bound != project:
+        raise RuntimeError(f"runner is bound to project {bound!r}, not {project!r}")
+    psql(
+        "insert into ext_runner.installation(singleton,version,project) values "
+        f"(true,{sql_literal(VERSION)},{sql_literal(project)}) "
+        "on conflict(singleton) do update set version=excluded.version,"
+        "project=excluded.project;"
+    )
+    bound = installation_project()
+    if bound != project:
+        raise RuntimeError(f"runner is bound to project {bound!r}, not {project!r}")
+
+
+def require_bound_project():
+    project = selected_project()
+    bound = installation_project()
+    if not bound:
+        raise RuntimeError(
+            "runner is not installed or its installation row lost its project binding; "
+            "run `molds runner install`"
+        )
+    if bound != project:
+        raise RuntimeError(f"runner is bound to project {bound!r}, not {project!r}")
+
+
+def require_extension_schema():
+    if psql(f"select to_regnamespace('{SCHEMA}') is not null;", True) == "t":
+        return
+    bootstrap = Path(__file__).resolve().with_name("bootstrap.sql")
+    raise RuntimeError(
+        f"extension schema {SCHEMA} is missing; an administrator must run: "
+        f'psql "$MOLDS_ADMIN_URL" -X -v ON_ERROR_STOP=1 -f "{bootstrap}"'
+    )
+
+
+def load_seeds():
+    output = psql("select kind,name from ext_runner.seeded order by kind,name;", True)
+    return {tuple(line.split("|", 1)) for line in output.splitlines() if line}
+
+
+def record_seed(kind, name):
+    psql(
+        "insert into ext_runner.seeded(kind,name) values "
+        f"({sql_literal(kind)},{sql_literal(name)}) on conflict do nothing;"
+    )
+
+
+def install():
+    observed_schema = schema()
+    require_extension_schema()
+    migration = Path(__file__).resolve().with_name("migrations").joinpath("001.sql").read_text()
+    psql(migration)
+    bind_installation()
+    installation_id = psql(
+        "select installation_id from ext_runner.installation where singleton;", True
+    )
+    seeds = load_seeds()
+    current_states = {item["name"] for item in observed_schema["states"]}
+    current_transitions = {
+        (item["from"], item["to"]) for item in observed_schema["transitions"]
+    }
+    for state in STATES:
+        if ("state", state) in seeds:
+            if state not in current_states:
+                molds(["states", "add", state])
+            continue
+        try:
+            result = molds([
+                "states", "add", state, "--idempotency-key",
+                f"runner:{installation_id}:state:{state}",
+            ])
+        except RuntimeError:
+            if state not in current_states:
+                raise
+        else:
+            if result["changed"]:
+                record_seed("state", state)
+    # Allow rules only take effect in a restricted project, so seeding them
+    # never restricts an open one.
+    for source, target in TRANSITIONS:
+        name = f"{source}->{target}"
+        if ("transition", name) in seeds:
+            if (source, target) not in current_transitions:
+                molds(["states", "allow", source, target])
+            continue
+        result = molds([
+            "states", "allow", source, target, "--idempotency-key",
+            f"runner:{installation_id}:transition:{name}",
+        ])
+        if result["changed"]:
+            record_seed("transition", name)
+    definitions = [
+        ("state", state, {"name": state}) for state in STATES
+    ] + [
+        ("transition", f"{source}->{target}", {"from": source, "to": target})
+        for source, target in TRANSITIONS
+    ]
+    values = ",".join(
+        "(" + ",".join(sql_literal(value) for value in (kind, name, json.dumps(definition))) + ")"
+        for kind, name, definition in definitions
+    )
+    psql(
+        "insert into ext_runner.vocabulary(kind,name,definition) values " + values +
+        " on conflict(kind,name) do update set definition=excluded.definition;"
+    )
+    print("runner installed")
+
+
+def status(as_json):
+    try:
+        observed_schema = schema()
+    except RuntimeError:
+        observed_schema = None
+    # `molds schema` fails when molds refuses this database.
+    compatible = observed_schema is not None
+    present = psql("select to_regclass('ext_runner.installation') is not null;", True) == "t"
+    bound = installation_project() if present else None
+    project_matches = bound == os.environ.get("MOLDS_PROJECT")
+    states = {item["name"] for item in observed_schema["states"]} if observed_schema else set()
+    transitions = (
+        {(item["from"], item["to"]) for item in observed_schema["transitions"]}
+        if observed_schema else set()
+    )
+    complete = all(state in states for state in STATES) and all(
+        transition in transitions for transition in TRANSITIONS
+    )
+    residue = [
+        {"kind": "database_schema", "name": SCHEMA, "present": present},
+        {
+            "kind": "project_binding",
+            "name": bound or os.environ.get("MOLDS_PROJECT") or "unknown",
+            "present": project_matches,
+        },
+        *({"kind": "state", "name": state, "present": state in states} for state in STATES),
+        *(
+            {
+                "kind": "transition",
+                "name": f"{source}->{target}",
+                "present": (source, target) in transitions,
+            }
+            for source, target in TRANSITIONS
+        ),
+    ]
+    result = {
+        "health": "ok" if present and project_matches and complete and compatible else (
+            "degraded" if any(item["present"] for item in residue) else "not_installed"
+        ),
+        "version": VERSION,
+        "compatibility": {
+            **COMPATIBILITY,
+            "compatible": compatible,
+        },
+        "residue": residue,
+    }
+    print(json.dumps(result, separators=(",", ":")) if as_json else f"{result['health']}\t{VERSION}")
+
+
+def attempt_key(mold, attempt, lease_try, action):
+    digest_value = hashlib.sha256(
+        f"{mold}\0{attempt}\0{lease_try}".encode()
+    ).hexdigest()
+    return f"runner:{digest_value}:{action}"
+
+
+def load_attempt(mold, attempt):
+    value = psql(
+        "select json_build_object("
+        "'mold',mold,'attempt_id',attempt_id,'command',command,"
+        "'ttl_seconds',ttl_seconds,'status',status,'lease_try',lease_try,"
+        "'owner_id',owner_id,'lease_token',lease_token,"
+        "'claimed_revision',claimed_revision,'active',active_until>clock_timestamp(),"
+        "'outcome',outcome,'exit_code',exit_code,'trace',trace"
+        ")::text from ext_runner.attempts where mold="
+        + sql_literal(mold)
+        + " and attempt_id="
+        + sql_literal(attempt)
+        + ";",
+        True,
+    )
+    return json.loads(value) if value else None
+
+
+def reserve_attempt(mold, attempt, command, ttl):
+    owner = str(uuid.uuid4())
+    inserted = psql(
+        "insert into ext_runner.attempts("
+        "mold,attempt_id,command,ttl_seconds,status,lease_try,owner_id,active_until"
+        ") values ("
+        f"{sql_literal(mold)},{sql_literal(attempt)},"
+        f"{sql_literal(json.dumps(command))}::jsonb,{ttl},'active',1,"
+        f"{sql_literal(owner)}::uuid,clock_timestamp()+make_interval(secs=>{ttl})"
+        ") on conflict do nothing returning 1;",
+        True,
+    )
+    current = load_attempt(mold, attempt)
+    if current is None:
+        raise RuntimeError("attempt ledger row disappeared")
+    if current["command"] != command or current["ttl_seconds"] != ttl:
+        raise RuntimeError(
+            "attempt was already used with a different command or TTL"
+        )
+    return current, owner if inserted == "1" else None
+
+
+def take_over_attempt(mold, attempt, ttl):
+    owner = str(uuid.uuid4())
+    changed = psql(
+        "update ext_runner.attempts attempt set "
+        "status='active',lease_try=lease_try+1,owner_id="
+        + sql_literal(owner)
+        + "::uuid,lease_token=null,claimed_revision=null,outcome=null,"
+        "exit_code=null,trace=null,active_until=clock_timestamp()+"
+        f"make_interval(secs=>{ttl}),updated_at=clock_timestamp(),completed_at=null "
+        "where mold="
+        + sql_literal(mold)
+        + " and attempt_id="
+        + sql_literal(attempt)
+        + " and status<>'completed' and active_until<=clock_timestamp() "
+        "and not exists (select 1 from api_v1.leases lease where "
+        "lease.project="
+        + sql_literal(selected_project())
+        + " and lease.mold=attempt.mold and lease.purpose="
+        + sql_literal(PURPOSE)
+        + " and lease.deadline>clock_timestamp()) returning 1;",
+        True,
+    )
+    return (load_attempt(mold, attempt), owner) if changed == "1" else (None, None)
+
+
+def store_claim(mold, attempt, owner, token, base, ttl):
+    changed = psql(
+        "update ext_runner.attempts set lease_token="
+        + sql_literal(token)
+        + "::uuid,claimed_revision="
+        + str(base)
+        + ",active_until=clock_timestamp()+make_interval(secs=>"
+        + str(ttl)
+        + "),updated_at=clock_timestamp() where mold="
+        + sql_literal(mold)
+        + " and attempt_id="
+        + sql_literal(attempt)
+        + " and owner_id="
+        + sql_literal(owner)
+        + "::uuid and status='active' returning 1;",
+        True,
+    )
+    if changed != "1":
+        raise RuntimeError("attempt ownership was lost before the lease was recorded")
+
+
+def extend_attempt(mold, attempt, owner, ttl):
+    changed = psql(
+        "update ext_runner.attempts set active_until=clock_timestamp()+"
+        f"make_interval(secs=>{ttl}),updated_at=clock_timestamp() where mold="
+        + sql_literal(mold)
+        + " and attempt_id="
+        + sql_literal(attempt)
+        + " and owner_id="
+        + sql_literal(owner)
+        + "::uuid and status='active' returning 1;",
+        True,
+    )
+    if changed != "1":
+        raise RuntimeError("attempt ownership was lost while the command was running")
+
+
+def store_result(mold, attempt, owner, outcome, exit_code, trace, ttl):
+    changed = psql(
+        "update ext_runner.attempts set status='finishing',outcome="
+        + sql_literal(outcome)
+        + ",exit_code="
+        + str(exit_code)
+        + ",trace="
+        + sql_literal(trace)
+        + ",active_until=clock_timestamp()+make_interval(secs=>"
+        + str(ttl)
+        + "),updated_at=clock_timestamp() where mold="
+        + sql_literal(mold)
+        + " and attempt_id="
+        + sql_literal(attempt)
+        + " and owner_id="
+        + sql_literal(owner)
+        + "::uuid and status='active' returning 1;",
+        True,
+    )
+    if changed != "1":
+        raise RuntimeError("attempt ownership was lost before completion")
+
+
+def start_lease_heartbeat(token, ttl):
+    stop = threading.Event()
+
+    def keep_alive():
+        interval = max(ttl / 3, 0.1)
+        while not stop.wait(interval):
+            try:
+                molds(["lease", "beat", token])
+            except RuntimeError:
+                return
+
+    heartbeat = threading.Thread(
+        target=keep_alive,
+        name="molds-runner-lease-heartbeat",
+        daemon=True,
+    )
+    heartbeat.start()
+    return stop, heartbeat
+
+
+def finish_attempt(mold, attempt, current, reused):
+    required = ("lease_token", "claimed_revision", "outcome", "exit_code", "trace")
+    if any(current.get(field) is None for field in required):
+        raise RuntimeError("attempt ledger contains an incomplete result")
+    token = current["lease_token"]
+    operations = [
+        {
+            "op": "section_set",
+            "id": mold,
+            "section": "runner.trace",
+            "content": current["trace"],
+            "base_revision": current["claimed_revision"],
+        },
+        {
+            "op": "state",
+            "id": mold,
+            "state": current["outcome"],
+            "base_revision": current["claimed_revision"],
+        },
+        {
+            "op": "emit",
+            "event_type": RUNNER_OUTCOME_EVENT_TYPES[current["outcome"]],
+            "payload": {"mold": mold, "exit_code": current["exit_code"]},
+        },
+    ]
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as batch:
+        json.dump(operations, batch)
+        batch_path = batch.name
+    try:
+        try:
+            molds(["lease", "beat", token])
+        except RuntimeError:
+            pass
+        stop_heartbeat, heartbeat = start_lease_heartbeat(
+            token, current["ttl_seconds"]
+        )
+        try:
+            molds([
+                "batch", "--file", batch_path, "--lease", token,
+                "--idempotency-key",
+                attempt_key(mold, attempt, current["lease_try"], "complete"),
+            ])
+        finally:
+            stop_heartbeat.set()
+            heartbeat.join()
+    finally:
+        Path(batch_path).unlink(missing_ok=True)
+    changed = psql(
+        "update ext_runner.attempts set status='completed',"
+        "active_until=clock_timestamp(),updated_at=clock_timestamp(),"
+        "completed_at=clock_timestamp() where mold="
+        + sql_literal(mold)
+        + " and attempt_id="
+        + sql_literal(attempt)
+        + " and lease_try="
+        + str(current["lease_try"])
+        + " and status='finishing' returning 1;",
+        True,
+    )
+    if changed != "1":
+        latest = load_attempt(mold, attempt)
+        if latest is None or latest["status"] != "completed":
+            raise RuntimeError("attempt ownership changed during completion")
+    try:
+        molds([
+            "lease", "release", token, "--idempotency-key",
+            attempt_key(mold, attempt, current["lease_try"], "release"),
+        ])
+    except RuntimeError:
+        pass
+    print(json.dumps({
+        "mold": mold,
+        "attempt": attempt,
+        "state": current["outcome"],
+        "exit_code": current["exit_code"],
+        "reused": reused,
+    }))
+    return current["exit_code"]
+
+
+def execute_attempt(mold, attempt, command, ttl, current, owner):
+    claim = molds([
+        "lease", "claim", mold, PURPOSE, "--ttl", str(ttl),
+        "--idempotency-key",
+        attempt_key(mold, attempt, current["lease_try"], "claim"),
+    ])
+    token = claim["token"]
+    base = claim["claimed_revision"]
+    stop_setup_heartbeat, setup_heartbeat = start_lease_heartbeat(token, ttl)
+    try:
+        store_claim(mold, attempt, owner, token, base, ttl)
+    except Exception:
+        stop_setup_heartbeat.set()
+        setup_heartbeat.join()
+        raise
+    started = time.monotonic()
+    heartbeat_interval = max(ttl / 3, 0.1)
+    with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+        child_env = {
+            key: value for key, value in os.environ.items() if not key.startswith("MOLDS_")
+        }
+        child_env["MOLDS_ATTEMPT_ID"] = attempt
+        try:
+            process = subprocess.Popen(
+                command,
+                env=child_env,
+                stdout=stdout_file,
+                stderr=stderr_file,
+                start_new_session=True,
+            )
+        finally:
+            stop_setup_heartbeat.set()
+            setup_heartbeat.join()
+        try:
+            while True:
+                try:
+                    process.wait(timeout=heartbeat_interval)
+                    break
+                except subprocess.TimeoutExpired:
+                    molds(["lease", "beat", token])
+                    extend_attempt(mold, attempt, owner, ttl)
+        except Exception:
+            stop_process(process)
+            raise
+        molds(["lease", "beat", token])
+        extend_attempt(mold, attempt, owner, ttl)
+        stdout = tail(stdout_file)
+        stderr = tail(stderr_file)
+    elapsed = time.monotonic() - started
+    outcome = "review" if process.returncode == 0 else "failed"
+    trace = json.dumps({
+        "command": command,
+        "exit_code": process.returncode,
+        "elapsed_seconds": round(elapsed, 3),
+        "stdout": stdout[-32768:],
+        "stderr": stderr[-32768:],
+    }, indent=2)
+    store_result(
+        mold, attempt, owner, outcome, process.returncode, trace, ttl
+    )
+    return finish_attempt(mold, attempt, load_attempt(mold, attempt), False)
+
+
+def run(mold, command, ttl, attempt):
+    if not attempt or len(attempt) > 200:
+        raise ValueError("attempt must contain 1 to 200 characters")
+    if ttl < 5:
+        raise ValueError("ttl must be at least 5 seconds")
+    require_bound_project()
+    current, owner = reserve_attempt(mold, attempt, command, ttl)
+    if current["status"] == "completed":
+        return finish_attempt(mold, attempt, current, True)
+    if current["status"] == "finishing":
+        try:
+            return finish_attempt(mold, attempt, current, True)
+        except RuntimeError as completion_error:
+            current, owner = take_over_attempt(mold, attempt, ttl)
+            if owner is None:
+                raise RuntimeError(
+                    "attempt completion is still active; retry it later"
+                ) from completion_error
+    elif owner is None:
+        current, owner = take_over_attempt(mold, attempt, ttl)
+        if owner is None:
+            raise RuntimeError("attempt is already active; retry it later")
+    return execute_attempt(mold, attempt, command, ttl, current, owner)
+
+
+def uninstall():
+    require_bound_project()
+    retained = []
+    current = schema()
+    seeds = load_seeds()
+    transitions = {(item["from"], item["to"]) for item in current["transitions"]}
+    for source, target in TRANSITIONS:
+        name = f"{source}->{target}"
+        if ("transition", name) in seeds and (source, target) in transitions:
+            molds(["states", "deny", source, target])
+        elif (source, target) in transitions:
+            retained.append(name)
+    remaining = schema()
+    remaining_transitions = {
+        (item["from"], item["to"]) for item in remaining["transitions"]
+    }
+    for state in STATES:
+        if ("state", state) not in seeds:
+            retained.append(state)
+            continue
+        references = int(psql(
+            "select count(*) from api_v1.molds where project="
+            + sql_literal(selected_project())
+            + " and state="
+            + sql_literal(state)
+            + ";",
+            True,
+        ))
+        extra_policy = any(
+            state in pair for pair in remaining_transitions
+        )
+        if references or extra_policy:
+            retained.append(state)
+        elif state_present(state):
+            molds(["states", "remove", state])
+    psql(
+        "begin; drop schema if exists ext_runner cascade; commit;"
+    )
+    print(json.dumps({"removed": SCHEMA, "retained_vocabulary": retained}))
+
+
+def state_present(name):
+    return any(item["name"] == name for item in schema()["states"])
+
+
+def sql_literal(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def tail(stream, limit=32768):
+    stream.flush()
+    size = stream.tell()
+    stream.seek(max(0, size - limit))
+    return stream.read().decode(errors="replace")
+
+
+def stop_process(process):
+    if process.poll() is not None:
+        return
+    os.killpg(process.pid, signal.SIGTERM)
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="molds-runner")
+    subcommands = parser.add_subparsers(dest="command", required=True)
+    subcommands.add_parser("install")
+    subcommands.add_parser("upgrade")
+    status_parser = subcommands.add_parser("status")
+    status_parser.add_argument("--json", action="store_true")
+    subcommands.add_parser("uninstall")
+    run_parser = subcommands.add_parser("run")
+    run_parser.add_argument("mold")
+    run_parser.add_argument("--ttl", type=int, default=30)
+    run_parser.add_argument("--attempt", required=True)
+    run_parser.add_argument("program", nargs="+")
+    arguments = parser.parse_args()
+    try:
+        if arguments.command in ("install", "upgrade"):
+            install()
+        elif arguments.command == "status":
+            status(arguments.json)
+        elif arguments.command == "uninstall":
+            uninstall()
+        else:
+            program = arguments.program
+            if program[:1] == ["--"]:
+                program = program[1:]
+            if not program:
+                parser.error("run requires a command after --")
+            return run(arguments.mold, program, arguments.ttl, arguments.attempt)
+    except (RuntimeError, OSError, ValueError) as error:
+        print(f"molds-runner: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

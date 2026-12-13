@@ -1,0 +1,960 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://molds.dev/schema/result-v1.json",
+  "title": "molds JSON result",
+  "type": "object",
+  "required": ["schema_version", "result"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "result": {
+      "anyOf": [
+        { "type": "boolean" },
+        { "type": "string" },
+        { "$ref": "#/$defs/write_result" },
+        { "$ref": "#/$defs/apply_result" },
+        { "$ref": "#/$defs/show_result" },
+        { "$ref": "#/$defs/lease_claim_result" },
+        { "$ref": "#/$defs/lease_claim_next_result" },
+        { "$ref": "#/$defs/lease_beat_result" },
+        { "$ref": "#/$defs/batch_result" },
+        { "$ref": "#/$defs/states_result" },
+        { "$ref": "#/$defs/types_result" },
+        { "$ref": "#/$defs/edge_rules_result" },
+        { "$ref": "#/$defs/project_schema" },
+        { "$ref": "#/$defs/schema_output" },
+        { "$ref": "#/$defs/change_result" },
+        { "$ref": "#/$defs/rename_result" },
+        { "$ref": "#/$defs/lease_release_result" },
+        { "$ref": "#/$defs/init_result" },
+        { "$ref": "#/$defs/local_backup_result" },
+        { "$ref": "#/$defs/local_stop_result" },
+        { "$ref": "#/$defs/local_backups_list_result" },
+        { "$ref": "#/$defs/local_backups_prune_result" },
+        { "$ref": "#/$defs/project_create_result" },
+        { "$ref": "#/$defs/project_archive_result" },
+        { "$ref": "#/$defs/list_result" },
+        { "$ref": "#/$defs/event" },
+        { "$ref": "#/$defs/events_result" },
+        { "$ref": "#/$defs/emit_result" },
+        { "$ref": "#/$defs/sql_query_result" },
+        { "$ref": "#/$defs/read_result" },
+        { "$ref": "#/$defs/topic_result" },
+        { "$ref": "#/$defs/status_result" },
+        { "$ref": "#/$defs/profile_show_result" },
+        { "$ref": "#/$defs/profile_install_result" },
+        { "$ref": "#/$defs/profile_remove_result" },
+        { "$ref": "#/$defs/profile_activate_result" },
+        { "$ref": "#/$defs/profile_audit_report" },
+        {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              { "$ref": "#/$defs/revision_info" },
+              { "$ref": "#/$defs/state_definition" },
+              { "$ref": "#/$defs/transition_definition" },
+              { "$ref": "#/$defs/topic_summary_result" },
+              { "type": "string" }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "write_result": {
+      "type": "object",
+      "required": ["id", "revision", "changed", "reused"],
+      "properties": {
+        "id": { "$ref": "#/$defs/mold_id" },
+        "revision": { "$ref": "#/$defs/positive_integer" },
+        "changed": { "type": "boolean" },
+        "reused": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "apply_result": {
+      "type": "object",
+      "required": ["id", "revision", "changed", "removed", "reused"],
+      "properties": {
+        "id": { "$ref": "#/$defs/mold_id" },
+        "revision": { "$ref": "#/$defs/positive_integer" },
+        "changed": { "type": "boolean" },
+        "removed": {
+          "type": "object",
+          "description": "What this apply deleted because the submitted document left it out.",
+          "required": ["fields", "sections"],
+          "properties": {
+            "fields": { "type": "array", "items": { "type": "string" } },
+            "sections": { "type": "array", "items": { "type": "string" } }
+          },
+          "additionalProperties": false
+        },
+        "reused": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "show_result": {
+      "type": "object",
+      "required": ["document", "meta"],
+      "properties": {
+        "document": { "$ref": "#/$defs/document" },
+        "meta": { "$ref": "#/$defs/meta" }
+      },
+      "additionalProperties": false
+    },
+    "document": {
+      "type": "object",
+      "required": ["revision", "title", "state", "fields", "sections"],
+      "properties": {
+        "revision": { "$ref": "#/$defs/positive_integer" },
+        "title": { "type": "string" },
+        "state": { "type": "string" },
+        "fields": { "type": "object" },
+        "sections": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/section" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "section": {
+      "type": "object",
+      "required": ["name", "content"],
+      "properties": {
+        "name": { "type": "string" },
+        "content": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "meta": {
+      "type": "object",
+      "required": ["id", "type", "actor", "created_at", "updated_at", "edges"],
+      "properties": {
+        "id": { "$ref": "#/$defs/mold_id" },
+        "type": { "type": "string" },
+        "actor": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" },
+        "edges": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/edge_info" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "edge_info": {
+      "type": "object",
+      "required": ["direction", "edge_type", "other"],
+      "properties": {
+        "direction": { "enum": ["out", "in"] },
+        "edge_type": { "type": "string" },
+        "other": { "$ref": "#/$defs/mold_id" }
+      },
+      "additionalProperties": false
+    },
+    "lease_claim_result": {
+      "type": "object",
+      "required": [
+        "token",
+        "id",
+        "purpose",
+        "claimed_revision",
+        "ttl_seconds",
+        "deadline",
+        "live",
+        "reused",
+        "note"
+      ],
+      "properties": {
+        "token": { "type": "string" },
+        "id": { "$ref": "#/$defs/mold_id" },
+        "purpose": { "type": "string" },
+        "claimed_revision": { "$ref": "#/$defs/positive_integer" },
+        "ttl_seconds": { "type": "integer", "minimum": 1, "maximum": 86400 },
+        "deadline": {
+          "type": "string",
+          "description": "The deadline the claim set; lease beat moves the real one."
+        },
+        "live": {
+          "type": "boolean",
+          "description": "Whether token holds the lease as this result is returned. False only on a replay (reused) whose lease has expired or was released."
+        },
+        "reused": { "type": "boolean" },
+        "note": {
+          "type": ["string", "null"],
+          "description": "The claim's --note, or null when it gave none. A replay returns the original claim's note."
+        }
+      },
+      "additionalProperties": false
+    },
+    "lease_claim_next_result": {
+      "type": "object",
+      "required": ["claim"],
+      "properties": {
+        "claim": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/lease_claim_result" }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "lease_beat_result": {
+      "type": "object",
+      "required": ["token", "ttl_seconds", "deadline"],
+      "properties": {
+        "token": { "type": "string" },
+        "ttl_seconds": { "type": "integer", "minimum": 1, "maximum": 86400 },
+        "deadline": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "batch_result": {
+      "$ref": "https://molds.dev/schema/batch-result-v1.json"
+    },
+    "state_definition": {
+      "description": "A restricted type creates molds only in initial states; the default state is always initial.",
+      "type": "object",
+      "required": ["name", "is_default", "is_initial"],
+      "properties": {
+        "name": { "type": "string" },
+        "is_default": { "type": "boolean" },
+        "is_initial": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "transition_mode": {
+      "description": "open: every move and create state is allowed and stored rules are not enforced. restricted: only allowed moves (none for an empty allowlist) and creates in initial states.",
+      "enum": ["open", "restricted"]
+    },
+    "transition_definition": {
+      "type": "object",
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "type": "string" },
+        "to": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "edge_rule_definition": {
+      "description": "Molds of the type that holds the rule may start an edge of edge_type to a mold of target_type.",
+      "type": "object",
+      "required": ["edge_type", "target_type"],
+      "properties": {
+        "edge_type": { "type": "string" },
+        "target_type": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "type_definition": {
+      "description": "A kind of mold with its own transition mode, states, transitions, and edge rules. A project has exactly one default type. A restricted type enforces its transitions and edge rules.",
+      "type": "object",
+      "required": ["name", "is_default", "transition_mode", "states", "transitions", "edge_rules"],
+      "properties": {
+        "name": { "type": "string" },
+        "is_default": { "type": "boolean" },
+        "transition_mode": { "$ref": "#/$defs/transition_mode" },
+        "states": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/state_definition" }
+        },
+        "transitions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/transition_definition" }
+        },
+        "edge_rules": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/edge_rule_definition" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "types_result": {
+      "type": "object",
+      "required": ["types"],
+      "properties": {
+        "types": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/type_definition" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "edge_rules_result": {
+      "type": "object",
+      "required": ["type", "transition_mode", "edge_rules"],
+      "properties": {
+        "type": { "type": "string" },
+        "transition_mode": { "$ref": "#/$defs/transition_mode" },
+        "edge_rules": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/edge_rule_definition" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "states_result": {
+      "type": "object",
+      "required": ["type", "transition_mode", "states", "transitions"],
+      "properties": {
+        "type": { "type": "string" },
+        "transition_mode": { "$ref": "#/$defs/transition_mode" },
+        "states": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/state_definition" }
+        },
+        "transitions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/transition_definition" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "project_schema": {
+      "type": "object",
+      "required": ["installation_id", "project", "profile", "types", "edge_types"],
+      "properties": {
+        "installation_id": { "$ref": "#/$defs/installation_id" },
+        "project": { "$ref": "#/$defs/project_name" },
+        "profile": { "$ref": "#/$defs/project_profile" },
+        "types": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/type_definition" }
+        },
+        "edge_types": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "schema_output": {
+      "type": "object",
+      "required": [
+        "contract_schema_version",
+        "verbs",
+        "session_commands",
+        "operations",
+        "event_types",
+        "exit_codes",
+        "environment",
+        "json_shapes",
+        "api_v1_views",
+        "api_v1_functions",
+        "installation_id",
+        "project",
+        "profile",
+        "types",
+        "edge_types",
+        "profile_local"
+      ],
+      "properties": {
+        "contract_schema_version": { "$ref": "#/$defs/positive_integer" },
+        "session_commands": { "type": "array", "items": { "type": "string" } },
+        "verbs": { "type": "array", "items": { "type": "string" } },
+        "operations": { "type": "array", "items": { "type": "string" } },
+        "event_types": { "type": "array", "items": { "type": "string" } },
+        "exit_codes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["slug", "code"],
+            "properties": {
+              "slug": { "type": "string" },
+              "code": { "type": "integer" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "environment": { "type": "array", "items": { "type": "string" } },
+        "json_shapes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "schema"],
+            "properties": {
+              "name": { "type": "string" },
+              "schema": true
+            },
+            "additionalProperties": false
+          }
+        },
+        "api_v1_views": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "columns"],
+            "properties": {
+              "name": { "type": "string" },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name", "sql_type", "nullable"],
+                  "properties": {
+                    "name": { "type": "string" },
+                    "sql_type": { "type": "string" },
+                    "nullable": { "type": "boolean" }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "api_v1_functions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "identity_arguments", "arguments", "returns", "default_arguments"],
+            "properties": {
+              "name": { "type": "string" },
+              "identity_arguments": { "type": "string" },
+              "arguments": { "type": "string" },
+              "returns": { "type": "string" },
+              "default_arguments": { "type": "integer", "minimum": 0 }
+            },
+            "additionalProperties": false
+          }
+        },
+        "installation_id": { "$ref": "#/$defs/installation_id" },
+        "project": { "$ref": "#/$defs/project_name" },
+        "profile": { "$ref": "#/$defs/project_profile" },
+        "types": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/type_definition" }
+        },
+        "edge_types": { "type": "array", "items": { "type": "string" } },
+        "profile_local": { "enum": ["built_in", "ready", "missing", "modified"] }
+      },
+      "additionalProperties": false
+    },
+    "change_result": {
+      "type": "object",
+      "required": ["changed", "reused"],
+      "properties": {
+        "changed": { "type": "boolean" },
+        "reused": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "rename_result": {
+      "description": "molds counts the molds the rename moved, deleted ones included: a state rename gives each one revision, a type rename none.",
+      "type": "object",
+      "required": ["changed", "reused", "molds"],
+      "properties": {
+        "changed": { "type": "boolean" },
+        "reused": { "type": "boolean" },
+        "molds": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "lease_release_result": {
+      "type": "object",
+      "required": ["released", "reused"],
+      "properties": {
+        "released": { "type": "boolean" },
+        "reused": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "local_backup_result": {
+      "type": "object",
+      "required": ["archive", "server_running"],
+      "properties": {
+        "archive": { "type": "string" },
+        "server_running": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "local_stop_result": {
+      "type": "object",
+      "required": ["stopped"],
+      "properties": {
+        "stopped": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "local_upgrade_backup": {
+      "type": "object",
+      "required": ["path", "created_at", "source_digest", "bytes"],
+      "properties": {
+        "path": { "type": "string" },
+        "created_at": { "type": "string" },
+        "source_digest": { "$ref": "#/$defs/sha256" },
+        "bytes": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "local_backups_list_result": {
+      "type": "object",
+      "required": ["backups"],
+      "properties": {
+        "backups": { "type": "array", "items": { "$ref": "#/$defs/local_upgrade_backup" } }
+      },
+      "additionalProperties": false
+    },
+    "local_backups_prune_result": {
+      "type": "object",
+      "required": ["kept", "pruned", "dry_run"],
+      "properties": {
+        "kept": { "type": "array", "items": { "$ref": "#/$defs/local_upgrade_backup" } },
+        "pruned": { "type": "array", "items": { "$ref": "#/$defs/local_upgrade_backup" } },
+        "dry_run": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "init_result": {
+      "type": "object",
+      "required": ["database_url", "backup"],
+      "properties": {
+        "database_url": { "type": ["string", "null"] },
+        "backup": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "project_create_result": {
+      "type": "object",
+      "required": ["project", "profile", "registered"],
+      "properties": {
+        "project": { "$ref": "#/$defs/project_name" },
+        "profile": { "$ref": "#/$defs/profile_pin" },
+        "registered": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "project_archive_result": {
+      "description": "projects archive or unarchive; archived is the project's state after the request.",
+      "type": "object",
+      "required": ["project", "archived", "changed", "reused"],
+      "properties": {
+        "project": { "$ref": "#/$defs/project_name" },
+        "archived": { "type": "boolean" },
+        "changed": { "type": "boolean" },
+        "reused": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "list_mold": {
+      "type": "object",
+      "required": ["id", "title", "type", "state", "revision", "created_at", "updated_at"],
+      "properties": {
+        "id": { "$ref": "#/$defs/mold_id" },
+        "title": { "type": "string" },
+        "type": { "type": "string" },
+        "state": { "type": "string" },
+        "revision": { "$ref": "#/$defs/positive_integer" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" },
+        "fields": { "type": "object" },
+        "sections": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/section" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "list_result": {
+      "type": "object",
+      "required": ["molds", "has_more", "next_after"],
+      "properties": {
+        "molds": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/list_mold" }
+        },
+        "has_more": { "type": "boolean" },
+        "next_after": {
+          "anyOf": [
+            { "$ref": "#/$defs/mold_id" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "has_more": { "const": true } },
+            "required": ["has_more"]
+          },
+          "then": {
+            "properties": {
+              "molds": { "minItems": 1 },
+              "next_after": { "$ref": "#/$defs/mold_id" }
+            }
+          },
+          "else": {
+            "properties": { "next_after": { "type": "null" } }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "event": {
+      "$ref": "https://molds.dev/schema/event-v1.json"
+    },
+    "events_result": {
+      "type": "object",
+      "required": [
+        "events",
+        "start_cursor",
+        "resume_cursor",
+        "reset_required",
+        "has_earlier",
+        "has_more"
+      ],
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/event" }
+        },
+        "start_cursor": { "$ref": "https://molds.dev/schema/event-v1.json#/$defs/event_cursor" },
+        "resume_cursor": { "$ref": "https://molds.dev/schema/event-v1.json#/$defs/event_cursor" },
+        "reset_required": { "const": false },
+        "has_earlier": { "type": "boolean" },
+        "has_more": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "revision_info": {
+      "type": "object",
+      "required": ["revision", "content_hash", "actor", "created_at", "deleted"],
+      "properties": {
+        "revision": { "$ref": "#/$defs/positive_integer" },
+        "content_hash": { "$ref": "#/$defs/content_hash" },
+        "actor": { "type": "string" },
+        "created_at": { "type": "string" },
+        "deleted": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "emit_result": {
+      "type": "object",
+      "required": ["cursor", "seq", "reused"],
+      "properties": {
+        "cursor": { "$ref": "https://molds.dev/schema/event-v1.json#/$defs/event_cursor" },
+        "seq": { "$ref": "#/$defs/positive_integer" },
+        "reused": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "read_result": {
+      "type": "object",
+      "required": ["results"],
+      "properties": {
+        "results": {
+          "type": "array", "minItems": 1, "maxItems": 16,
+          "items": {
+            "type": "object",
+            "required": ["name", "rows", "truncation"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "rows": { "type": "array", "maxItems": 100 },
+              "truncation": { "enum": ["row_cap", "byte_cap", null] }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "sql_query_result": {
+      "type": "object",
+      "required": ["rows", "truncation"],
+      "properties": {
+        "rows": { "type": "array" },
+        "truncation": {
+          "type": ["string", "null"],
+          "enum": ["row_cap", "byte_cap", null]
+        }
+      },
+      "additionalProperties": false
+    },
+    "topic_result": {
+      "type": "object",
+      "required": ["name", "contents"],
+      "properties": {
+        "name": { "type": "string" },
+        "contents": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "topic_summary_result": {
+      "type": "object",
+      "required": ["name", "summary"],
+      "properties": {
+        "name": { "type": "string" },
+        "summary": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "status_result": {
+      "type": "object",
+      "required": [
+        "issues",
+        "configuration_valid",
+        "database_url_source",
+        "database_reachable",
+        "managed_roles_valid",
+        "installation_id",
+        "supported_public_api_version",
+        "supported_schema_digest",
+        "compatibility",
+        "project",
+        "project_source",
+        "project_readable",
+        "profile",
+        "profile_local",
+        "binding_file",
+        "extensions_enumerable"
+      ],
+      "properties": {
+        "issues": {
+          "description": "The sole diagnostic collection; empty means healthy and any item means unhealthy.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "configuration_invalid",
+              "binding_invalid",
+              "database_unreachable",
+              "database_unreadable",
+              "schema_missing",
+              "schema_incompatible",
+              "authority_mismatch",
+              "write_lock_held",
+              "project_invalid",
+              "project_missing",
+              "project_archived",
+              "profile_unavailable"
+            ]
+          }
+        },
+        "configuration_valid": { "type": "boolean" },
+        "database_url_source": {
+          "description": "Where the app database URL came from: MOLDS_DATABASE_URL, or the credential file local init writes; null when neither supplies one. The URL itself is never reported.",
+          "enum": ["environment", "credential_file", null]
+        },
+        "database_reachable": { "type": ["boolean", "null"] },
+        "managed_roles_valid": { "type": ["boolean", "null"] },
+        "installation_id": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/installation_id" }
+          ]
+        },
+        "supported_public_api_version": { "const": 1 },
+        "supported_schema_digest": { "$ref": "#/$defs/sha256" },
+        "compatibility": {
+          "enum": ["compatible", "missing", "incompatible", "unknown"]
+        },
+        "project": {
+          "type": ["string", "null"]
+        },
+        "project_source": {
+          "enum": ["explicit", "environment", "directory", null]
+        },
+        "project_readable": { "type": ["boolean", "null"] },
+        "profile": {
+          "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/project_profile" }]
+        },
+        "profile_local": {
+          "enum": ["built_in", "ready", "missing", "modified", null]
+        },
+        "binding_file": { "type": ["string", "null"] },
+        "extensions_enumerable": { "const": false }
+      },
+      "additionalProperties": false
+    },
+    "profile_pin": {
+      "type": "object",
+      "required": ["name", "version", "digest"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "digest": { "$ref": "#/$defs/sha256" }
+      },
+      "additionalProperties": false
+    },
+    "profile_hook_budgets": {
+      "type": "object",
+      "required": ["pre_write_budget_seconds", "post_write_budget_seconds", "hook_timeouts"],
+      "properties": {
+        "pre_write_budget_seconds": { "$ref": "#/$defs/profile_timeout_seconds" },
+        "post_write_budget_seconds": { "$ref": "#/$defs/profile_timeout_seconds" },
+        "hook_timeouts": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/profile_timeout_seconds" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "project_profile": {
+      "type": "object",
+      "required": ["pin", "config", "config_hash", "hook_budgets", "activated_at", "activated_by"],
+      "properties": {
+        "pin": { "$ref": "#/$defs/profile_pin" },
+        "config": { "type": "object" },
+        "config_hash": { "$ref": "#/$defs/sha256" },
+        "hook_budgets": { "$ref": "#/$defs/profile_hook_budgets" },
+        "activated_at": { "type": "string" },
+        "activated_by": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "profile_hook_summary": {
+      "type": "object",
+      "required": ["phase", "name", "timeout_seconds"],
+      "properties": {
+        "phase": { "enum": ["pre_write", "post_write"] },
+        "name": { "type": "string" },
+        "timeout_seconds": { "$ref": "#/$defs/profile_timeout_seconds" }
+      },
+      "additionalProperties": false
+    },
+    "profile_show_result": {
+      "type": "object",
+      "required": ["project", "active", "types", "hooks", "profile_local"],
+      "properties": {
+        "project": { "$ref": "#/$defs/project_name" },
+        "active": { "$ref": "#/$defs/project_profile" },
+        "types": { "type": "array", "items": { "$ref": "#/$defs/type_definition" } },
+        "hooks": { "type": "array", "items": { "$ref": "#/$defs/profile_hook_summary" } },
+        "profile_local": { "enum": ["built_in", "ready", "missing", "modified"] }
+      },
+      "additionalProperties": false
+    },
+    "profile_install_result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["pin", "source_kind", "source", "resolved_commit", "installed"],
+          "properties": {
+            "pin": { "$ref": "#/$defs/profile_pin" },
+            "source_kind": { "const": "local" },
+            "source": { "type": "string" },
+            "resolved_commit": { "type": "null" },
+            "installed": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["pin", "source_kind", "source", "resolved_commit", "installed"],
+          "properties": {
+            "pin": { "$ref": "#/$defs/profile_pin" },
+            "source_kind": { "const": "git" },
+            "source": { "type": "string" },
+            "resolved_commit": { "$ref": "#/$defs/git_commit" },
+            "installed": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "profile_remove_result": {
+      "type": "object",
+      "required": ["pin", "removed", "forced"],
+      "properties": {
+        "pin": { "$ref": "#/$defs/profile_pin" },
+        "removed": { "type": "boolean" },
+        "forced": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "profile_activate_result": {
+      "type": "object",
+      "required": ["project", "previous", "active", "config_hash", "changed", "audited", "reused"],
+      "properties": {
+        "project": { "$ref": "#/$defs/project_name" },
+        "previous": { "$ref": "#/$defs/profile_pin" },
+        "active": { "$ref": "#/$defs/profile_pin" },
+        "config_hash": { "$ref": "#/$defs/sha256" },
+        "changed": { "type": "boolean" },
+        "audited": {
+          "description": "Whether the profile's audit command ran; false when the profile declares none, for default, and when nothing changed.",
+          "type": "boolean"
+        },
+        "reused": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "profile_audit_report": {
+      "description": "The profile audit result with the renames activation would apply before auditing; renames is empty unless the candidate declares renames from the project's active version.",
+      "type": "object",
+      "required": ["audit_version", "compliant", "violations", "renames"],
+      "properties": {
+        "audit_version": { "const": 1 },
+        "compliant": { "type": "boolean" },
+        "violations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["rule", "message"],
+            "properties": {
+              "rule": { "type": "string", "minLength": 1 },
+              "mold": { "type": "string" },
+              "message": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "renames": { "type": "array", "items": { "$ref": "#/$defs/planned_rename" } }
+      },
+      "oneOf": [
+        { "properties": { "compliant": { "const": true }, "violations": { "maxItems": 0 } } },
+        { "properties": { "compliant": { "const": false }, "violations": { "minItems": 1 } } }
+      ],
+      "additionalProperties": false
+    },
+    "planned_rename": {
+      "description": "One rename and the molds it moves, deleted ones included. Without state, type is renamed to to; with state, state of type (as the candidate names it) is renamed to to.",
+      "type": "object",
+      "required": ["type", "to", "molds"],
+      "properties": {
+        "type": { "type": "string" },
+        "state": { "type": "string" },
+        "to": { "type": "string" },
+        "molds": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "mold_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{0,15}-[1-9][0-9]*$"
+    },
+    "project_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{0,15}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "git_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40,64}$"
+    },
+    "installation_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "content_hash": {
+      "anyOf": [
+        { "$ref": "#/$defs/sha256" },
+        { "const": "redacted" }
+      ]
+    },
+    "positive_integer": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "profile_timeout_seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 31536000
+    }
+  },
+  "additionalProperties": false
+}

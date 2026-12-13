@@ -1,0 +1,432 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://molds.dev/schema/event-v1.json",
+  "title": "molds event",
+  "type": "object",
+  "required": [
+    "cursor",
+    "seq",
+    "event_type",
+    "mold",
+    "payload",
+    "actor",
+    "session_principal",
+    "created_at"
+  ],
+  "properties": {
+    "cursor": { "$ref": "#/$defs/event_cursor" },
+    "seq": { "type": "integer", "minimum": 1 },
+    "event_type": {
+      "oneOf": [
+        {
+          "enum": [
+            "project.registered",
+            "core.create",
+            "core.state",
+            "core.section_set",
+            "core.section_append",
+            "core.section_remove",
+            "core.field_set",
+            "core.field_unset",
+            "core.title_set",
+            "core.edge_add",
+            "core.edge_remove",
+            "core.delete",
+            "core.types",
+            "core.states",
+            "core.lease_claim",
+            "core.lease_release",
+            "core.hook_failed",
+            "core.profile_activated",
+            "core.project_archived",
+            "core.project_unarchived"
+          ]
+        },
+        {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^ext\\.[A-Za-z0-9._-]+$"
+        }
+      ]
+    },
+    "mold": { "type": ["string", "null"] },
+    "payload": true,
+    "actor": { "type": "string" },
+    "session_principal": { "type": "string" },
+    "created_at": { "type": "string" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "event_type": { "const": "project.registered" } } },
+      "then": { "properties": { "mold": { "type": "null" }, "payload": { "$ref": "#/$defs/project_registered" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "core.create" } } },
+      "then": { "properties": { "mold": { "type": "string" }, "payload": { "$ref": "#/$defs/create" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "core.state" } } },
+      "then": { "properties": { "mold": { "type": "string" }, "payload": { "$ref": "#/$defs/state" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "core.section_set" } } },
+      "then": { "properties": { "mold": { "type": "string" }, "payload": { "$ref": "#/$defs/section_content" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "core.section_append" } } },
+      "then": {
+        "properties": {
+          "mold": { "type": "string" },
+          "payload": { "$ref": "#/$defs/section_content", "properties": { "block": { "$ref": "#/$defs/sha256" } } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "core.section_remove" } } },
+      "then": { "properties": { "mold": { "type": "string" }, "payload": { "$ref": "#/$defs/section_remove" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "core.field_set" } } },
+      "then": { "properties": { "mold": { "type": "string" }, "payload": { "$ref": "#/$defs/field_set" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "core.field_unset" } } },
+      "then": { "properties": { "mold": { "type": "string" }, "payload": { "$ref": "#/$defs/field_unset" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "core.title_set" } } },
+      "then": { "properties": { "mold": { "type": "string" }, "payload": { "$ref": "#/$defs/title_set" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "enum": ["core.edge_add", "core.edge_remove"] } } },
+      "then": { "properties": { "mold": { "type": "string" }, "payload": { "$ref": "#/$defs/edge" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "core.delete" } } },
+      "then": { "properties": { "mold": { "type": "string" }, "payload": { "$ref": "#/$defs/delete" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "core.types" } } },
+      "then": { "properties": { "mold": { "type": "null" }, "payload": { "$ref": "#/$defs/types" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "core.states" } } },
+      "then": { "properties": { "mold": { "type": "null" }, "payload": { "$ref": "#/$defs/states" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "core.lease_claim" } } },
+      "then": { "properties": { "mold": { "type": "string" }, "payload": { "$ref": "#/$defs/lease_claim" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "core.lease_release" } } },
+      "then": { "properties": { "mold": { "type": "string" }, "payload": { "$ref": "#/$defs/lease_release" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "core.hook_failed" } } },
+      "then": { "properties": { "mold": { "type": "null" }, "payload": { "$ref": "#/$defs/hook_failed" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "const": "core.profile_activated" } } },
+      "then": { "properties": { "mold": { "type": "null" }, "payload": { "$ref": "#/$defs/profile_activated" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "enum": ["core.project_archived", "core.project_unarchived"] } } },
+      "then": { "properties": { "mold": { "type": "null" }, "payload": { "$ref": "#/$defs/project_archive" } } }
+    },
+    {
+      "if": { "properties": { "event_type": { "pattern": "^ext\\.[A-Za-z0-9._-]+$" } } },
+      "then": { "properties": { "mold": { "type": "null" } } }
+    }
+  ],
+  "$defs": {
+    "event_cursor": {
+      "description": "Canonical <epoch>:<project>:<sequence> event continuation token; sequence zero is the stream start.",
+      "type": "string",
+      "pattern": "^[^:]+:[a-z][a-z0-9]{0,15}:(0|[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[01][0-9]{17}|92[01][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[01][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-7])$"
+    },
+    "project_archive": {
+      "description": "projects archive or unarchive; the event's created_at is when it took effect.",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "project_registered": {
+      "type": "object",
+      "required": ["project", "profile"],
+      "properties": {
+        "project": { "type": "string" },
+        "profile": { "$ref": "#/$defs/profile_pin" }
+      },
+      "additionalProperties": false
+    },
+    "create": {
+      "type": "object",
+      "required": ["mold", "title", "type", "state", "revision"],
+      "properties": {
+        "mold": { "type": "string" },
+        "title": { "type": "string" },
+        "type": { "type": "string" },
+        "state": { "type": "string" },
+        "revision": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "state": {
+      "type": "object",
+      "required": ["mold", "from", "to", "revision"],
+      "properties": {
+        "mold": { "type": "string" },
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "revision": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "section_content": {
+      "description": "content is the new section (section_set) or the appended block (section_append) as stored. Content over 8192 UTF-8 bytes is null with truncated true; read it through block. content_bytes is its UTF-8 byte length either way. block is the hash of the stored block holding exactly that text, whatever its size: select content from api_v1.blocks where project = <project> and hash = <block>. It is null only for a section_set that empties the section; a section_append's block is never null. An event without block was written before the database upgrade that added it; its text is not addressable by hash.",
+      "type": "object",
+      "required": ["mold", "section", "content", "content_bytes", "truncated", "revision"],
+      "properties": {
+        "mold": { "type": "string" },
+        "section": { "type": "string" },
+        "content": { "type": ["string", "null"] },
+        "content_bytes": { "type": "integer", "minimum": 0 },
+        "truncated": { "type": "boolean" },
+        "block": { "anyOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+        "revision": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false,
+      "if": { "properties": { "truncated": { "const": true } } },
+      "then": { "properties": { "content": { "type": "null" }, "content_bytes": { "minimum": 8193 } } },
+      "else": { "properties": { "content": { "type": "string" }, "content_bytes": { "maximum": 8192 } } }
+    },
+    "section_remove": {
+      "type": "object",
+      "required": ["mold", "section", "revision"],
+      "properties": {
+        "mold": { "type": "string" },
+        "section": { "type": "string" },
+        "revision": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "field_set": {
+      "description": "One event per changed key.",
+      "type": "object",
+      "required": ["mold", "key", "value", "revision"],
+      "properties": {
+        "mold": { "type": "string" },
+        "key": { "type": "string" },
+        "value": true,
+        "revision": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "field_unset": {
+      "type": "object",
+      "required": ["mold", "key", "revision"],
+      "properties": {
+        "mold": { "type": "string" },
+        "key": { "type": "string" },
+        "revision": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "title_set": {
+      "type": "object",
+      "required": ["mold", "from", "to", "revision"],
+      "properties": {
+        "mold": { "type": "string" },
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "revision": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "edge": {
+      "description": "An edge belongs to its from mold; revision is the one the change gave it.",
+      "type": "object",
+      "required": ["from", "type", "to", "revision"],
+      "properties": {
+        "from": { "type": "string" },
+        "type": { "type": "string" },
+        "to": { "type": "string" },
+        "revision": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "delete": {
+      "description": "The mold's tombstone revision. A core.edge_remove event precedes it for each outgoing edge the deletion removed; the mold's leases end with it.",
+      "type": "object",
+      "required": ["mold", "revision"],
+      "properties": {
+        "mold": { "type": "string" },
+        "revision": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "types": {
+      "description": "type names the type that changed; allow and deny edit its edge rules.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["action", "type"],
+          "properties": {
+            "action": { "enum": ["add", "remove", "default"] },
+            "type": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action", "type", "edge_type", "target_type"],
+          "properties": {
+            "action": { "enum": ["allow", "deny"] },
+            "type": { "type": "string" },
+            "edge_type": { "type": "string" },
+            "target_type": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "rename: type is now named to.",
+          "type": "object",
+          "required": ["action", "type", "to"],
+          "properties": {
+            "action": { "const": "rename" },
+            "type": { "type": "string" },
+            "to": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "states": {
+      "description": "type names the type whose states changed. A rename is followed by the core.state event of each mold it revised.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["action", "type", "state"],
+          "properties": {
+            "action": { "enum": ["add", "remove", "default"] },
+            "type": { "type": "string" },
+            "state": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action", "type", "from", "to"],
+          "properties": {
+            "action": { "enum": ["allow", "deny"] },
+            "type": { "type": "string" },
+            "from": { "type": "string" },
+            "to": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action", "type", "state", "initial"],
+          "properties": {
+            "action": { "const": "initial" },
+            "type": { "type": "string" },
+            "state": { "type": "string" },
+            "initial": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action", "type", "mode"],
+          "properties": {
+            "action": { "const": "mode" },
+            "type": { "type": "string" },
+            "mode": { "enum": ["open", "restricted"] }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "rename: state from of type is now named to.",
+          "type": "object",
+          "required": ["action", "type", "from", "to"],
+          "properties": {
+            "action": { "const": "rename" },
+            "type": { "type": "string" },
+            "from": { "type": "string" },
+            "to": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "lease_claim": {
+      "type": "object",
+      "required": ["mold", "purpose", "claimed_revision", "ttl_seconds", "deadline"],
+      "properties": {
+        "mold": { "type": "string" },
+        "purpose": { "type": "string" },
+        "claimed_revision": { "type": "integer", "minimum": 1 },
+        "ttl_seconds": { "type": "integer", "minimum": 1, "maximum": 86400 },
+        "deadline": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "lease_release": {
+      "type": "object",
+      "required": ["purpose"],
+      "properties": { "purpose": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "hook_failed": {
+      "type": "object",
+      "required": ["hook", "exit_code", "timed_out", "stderr"],
+      "properties": {
+        "hook": { "type": "string" },
+        "exit_code": { "type": ["integer", "null"] },
+        "timed_out": { "type": "boolean" },
+        "stderr": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "profile_activated": {
+      "description": "renames is present when the activation applied the new profile's renames; the core.state events of the molds they revised follow this event.",
+      "type": "object",
+      "required": ["old_profile", "new_profile", "config_hash", "hook_budgets"],
+      "properties": {
+        "old_profile": { "$ref": "#/$defs/profile_pin" },
+        "new_profile": { "$ref": "#/$defs/profile_pin" },
+        "config_hash": { "$ref": "#/$defs/sha256" },
+        "hook_budgets": { "type": "object" },
+        "renames": {
+          "type": "object",
+          "required": ["from_version", "types", "states"],
+          "properties": {
+            "from_version": { "type": "string" },
+            "types": { "type": "object", "additionalProperties": { "type": "string" } },
+            "states": {
+              "type": "object",
+              "additionalProperties": { "type": "object", "additionalProperties": { "type": "string" } }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "profile_pin": {
+      "type": "object",
+      "required": ["name", "version", "digest"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "digest": { "$ref": "#/$defs/sha256" }
+      },
+      "additionalProperties": false
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  },
+  "additionalProperties": false
+}

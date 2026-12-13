@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://molds.dev/schema/extension-status-v1.json",
+  "title": "molds self-installing extension status",
+  "type": "object",
+  "required": ["health", "version", "compatibility", "residue"],
+  "properties": {
+    "health": { "enum": ["ok", "degraded", "not_installed"] },
+    "version": { "type": "string" },
+    "compatibility": {
+      "type": "object",
+      "required": ["core", "compatible"],
+      "properties": {
+        "core": { "type": "string" },
+        "compatible": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "residue": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "name", "present"],
+        "properties": {
+          "kind": { "type": "string" },
+          "name": { "type": "string" },
+          "present": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

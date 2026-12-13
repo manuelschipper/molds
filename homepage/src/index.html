@@ -1,0 +1,1003 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>molds</title>
+<meta name="description" content="A programmable coordination layer for agents, built on Postgres">
+<meta name="color-scheme" content="dark">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sniglet:wght@400&family=Karla:wght@400;700&family=Spline+Sans+Mono:wght@400;600&display=swap">
+<style>
+/* A kiln in the dark: the wordmark drops in cold, the last letter lights the
+   whole word, and it cools back to clay. Below it, a terminal replays one mold's
+   journey across agents, one scene per tab; every command in it
+   was run for real by record_demo.py.
+   The letters are drawn on canvases so each can glow and cool pixel by pixel. */
+:root{
+  --mark:url(__MARK__);
+  --bg:#151210; --ink:#ECE5D8; --soft:#9C948A; --ember:#FFA43D; --prompt:#E8642A; --fail:#FF5F4A; --well:#0D0B0A;
+  --play:"Sniglet","Arial Rounded MT Bold","Helvetica Neue",sans-serif;
+  --body:"Karla","Helvetica Neue",Arial,sans-serif;
+  --mono:"Spline Sans Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scrollbar-gutter:stable}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 18px/1.5 var(--body);overflow-x:hidden}
+a{color:inherit}
+:focus-visible{outline:3px solid var(--ember);outline-offset:3px}
+
+.top{position:absolute;inset:0 0 auto;z-index:4;display:flex;justify-content:space-between;align-items:center;padding:18px clamp(16px,4vw,40px);font:400 14px/1 var(--mono)}
+/* a 44px tap target that paints the 32px mark inside its padding */
+/* A 44px tap target; the mark is painted by a masked ::before, so the mask
+   does not clip the button's own focus outline. */
+.top-mark{position:relative;display:block;width:44px;height:44px;padding:0;margin:-6px;border:0;border-radius:8px;cursor:pointer;background:none}
+.top-mark::before{content:"";position:absolute;inset:6px;background:var(--ink);-webkit-mask:var(--mark) center/contain no-repeat;mask:var(--mark) center/contain no-repeat;transition:background-color .2s}
+.top-mark:hover::before{background:var(--ember)}
+.top nav{display:flex;gap:24px}
+/* padding widens each link's tap target to 44px; the negative margin keeps the layout */
+.top a{text-decoration:none;padding:15px 8px;margin:-15px -8px}
+.top a:hover{text-decoration:underline;text-underline-offset:4px}
+
+/* The one column is pinned to the scene's width: an auto column would grow to the
+   install command's unwrapped width and push every intro line past a phone's edge. */
+.scene{position:relative;min-height:100svh;display:grid;grid-template-columns:minmax(0,100%);justify-items:center;align-content:center;padding:84px clamp(16px,4vw,40px) 100px;overflow:hidden}
+.fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
+.drop{position:relative;width:min(100%,740px)}
+/* the light the hot letters throw into the room */
+.pool{position:absolute;left:50%;top:72%;width:min(190vw,1700px);aspect-ratio:2.1/1;translate:-50% -50%;opacity:0;pointer-events:none;
+  background:radial-gradient(closest-side,#ff8a2b59,#ff6a1a26 42%,transparent 72%)}
+.letters{display:flex;align-items:flex-end;gap:2.9%;position:relative;z-index:1;margin:0}
+.clay{flex:none;position:relative;transform-origin:50% 100%;will-change:transform,filter}
+.clay canvas{display:block;width:100%;height:auto}
+.letters .clay{cursor:pointer;touch-action:manipulation}
+
+.tagline{position:relative;z-index:1;margin:clamp(28px,min(5vw,6vh),56px) 0 0;text-align:center;text-wrap:balance;max-width:20em;font:400 clamp(28px,4vw,44px)/1.12 var(--play);letter-spacing:.005em}
+.act{position:relative;z-index:1;width:min(100%,680px);margin-top:clamp(20px,min(3.4vw,4vh),36px);text-align:center;text-wrap:balance}
+.act .lead{margin:0;font:400 clamp(17px,1.6vw,20px)/1.55 var(--body);color:color-mix(in srgb,var(--ink) 86%,transparent)}
+.act .sub{margin:14px 0 0;font:400 clamp(15.5px,1.4vw,17px)/1.55 var(--body);color:var(--soft)}
+/* the text condenses out of the heat haze as the letters cool */
+.tagline,.act,.install{transition:opacity .65s ease-out,filter .65s ease-out,translate .65s cubic-bezier(.2,.8,.3,1)}
+.hazy .tagline,.hazy .act,.hazy .install{opacity:0;filter:blur(10px);translate:0 12px}
+.snap .tagline,.snap .act,.snap .install{transition:none}
+.hazy.settle-1 .tagline,.hazy.settle-2 .act,.hazy.settle-2 .install{opacity:1;filter:none;translate:0 0}
+
+.install{position:relative;z-index:1;display:flex;align-items:center;gap:12px;max-width:100%;margin-top:clamp(18px,min(2.8vw,3.4vh),28px);padding:8px 14px;
+  background:var(--well);border:1px solid color-mix(in srgb,var(--ink) 16%,transparent);border-radius:10px;font:400 13.5px/1.4 var(--mono)}
+.install-cmd{min-width:0;overflow-x:auto;scrollbar-width:none;padding-left:2ch;text-indent:-2ch}
+/* On a narrow screen the command wraps after "-fsSL", hanging under "curl"; the URL and pipe stay on one line. */
+.install-cmd span{white-space:nowrap}
+.install-cmd::before{content:"$ ";color:var(--prompt);font-weight:600;user-select:none}
+.install-cmd code{font:inherit;color:var(--ink)}
+.install-copy{flex:none;padding:4px 8px;border:0;border-left:1px solid color-mix(in srgb,var(--ink) 14%,transparent);margin-left:2px;padding-left:12px;
+  background:none;color:var(--soft);font:inherit;font-size:12.5px;cursor:pointer;transition:color .2s}
+.install-copy:hover{color:var(--ember)}
+.install-copy[hidden]{display:none}
+
+/* the star falls last, lights, and is the one thing that stays warm */
+.star{position:relative;z-index:1;display:flex;align-items:center;gap:10px;margin-top:clamp(24px,min(4vw,4.8vh),44px);padding:9px 22px 9px 12px;border:1.5px solid transparent;border-radius:999px;
+  font:400 19px/1 var(--play);letter-spacing:.01em;text-decoration:none;transition:border-color .9s ease-out,background-color .25s,color .25s,box-shadow .25s,translate .12s}
+.star .clay{width:34px}
+.star-label{opacity:0;filter:blur(8px);transition:opacity .9s ease-out,filter 1.1s ease-out}
+/* once the star lights, the button forms around it */
+.star.lit{border-color:color-mix(in srgb,var(--ink) 70%,transparent);background:color-mix(in srgb,var(--ink) 7%,transparent)}
+.star.lit .star-label{opacity:1;filter:none}
+.star.lit:hover{background:var(--ember);border-color:var(--ember);color:#2A2724;box-shadow:0 0 26px #ff8a2b73}
+.star.lit:active{translate:0 2px}
+
+/* The invitation rises after the GitHub star lands. */
+.nudge{position:absolute;z-index:1;inset-inline:0;bottom:18px;padding-block:4px;width:max-content;margin-inline:auto;display:flex;flex-direction:column;align-items:center;gap:6px;
+  text-decoration:none;font:400 13px/1 var(--mono);color:var(--ink)}
+.nudge svg{width:18px;height:18px;color:var(--ember)}
+.nudge.gone{opacity:0;pointer-events:none;transition-duration:.35s}
+@keyframes bob{50%{translate:0 5px}}
+@media(prefers-reduced-motion:no-preference){
+ .nudge{opacity:0;visibility:hidden;translate:0 36px;transition:opacity .22s ease-out,translate .35s ease-in,visibility 0s .22s}
+ .star.lit + .nudge:not(.gone){opacity:1;visibility:visible;translate:0 0;
+  transition:opacity .5s ease-out .2s,translate .72s cubic-bezier(.2,.8,.3,1) .2s,visibility 0s .2s}
+ .star.lit + .nudge:not(.gone) svg{animation:bob 2.2s ease-in-out .86s infinite}
+}
+
+/* Scroll position opens the terminal and brings the glow back to the selected tab. */
+.demo{max-width:1200px;margin:0 auto;padding:clamp(20px,3.7vh,40px) clamp(16px,4vw,40px) 0}
+.caption{min-height:2.4em;margin:0 auto 24px;max-width:24em;display:grid;align-items:end;text-align:center;text-wrap:balance;font:400 clamp(24px,2.8vw,34px)/1.2 var(--play)}
+.caption p{margin:0;animation:rise .45s ease-out}
+@keyframes rise{from{opacity:0;translate:0 6px}}
+.stage{position:relative;isolation:isolate}
+.stage::before,.stage::after{content:"";position:absolute;pointer-events:none}
+.stage::before{inset:0;border-radius:14px;box-shadow:0 30px 80px -30px #000,0 0 60px -20px #ff8a2b33;opacity:var(--unfold,1)}
+.stage::after{top:0;height:2px;left:12px;right:12px;transform:translateX(var(--shift,0px)) scaleX(var(--spread,1));opacity:var(--heat,0);border-radius:100%;
+ background:linear-gradient(90deg,#ef5716 0%,#ffaf45 18%,#fff0b9 50%,#ffaf45 82%,#ef5716 100%);
+ box-shadow:0 0 5px 1px #ff8a2bcc,0 0 20px 3px #ff5c0080,0 0 46px 6px #ff5a0040}
+.term{position:relative;height:clamp(465px,calc(100svh - 232px),640px);display:flex;flex-direction:column;clip-path:inset(0 0 var(--fold,0%) 0 round 14px);
+  background:var(--well);border:1px solid color-mix(in srgb,var(--ink) 16%,transparent);border-radius:14px;overflow:hidden;font:400 14px/1.5 var(--mono)}
+.term-bar{display:flex;align-items:stretch;min-height:46px;background:color-mix(in srgb,var(--ink) 5%,var(--well));color:var(--soft)}
+.term-bar button:focus-visible{outline-offset:-4px}
+.tabs{flex:1;display:flex;overflow-x:auto;scrollbar-width:none}
+.tabs button{position:relative;flex:1 1 0;min-width:max-content;display:flex;align-items:center;justify-content:center;gap:8px;padding:0 14px;border:0;border-left:1px solid color-mix(in srgb,var(--ink) 9%,transparent);
+  background:none;color:var(--soft);font:400 13.5px/1 var(--mono);white-space:nowrap;cursor:pointer;transition:color .2s,background-color .2s}
+.tabs button .n{font-size:11px;font-weight:600;color:color-mix(in srgb,var(--ember) 74%,transparent)}
+.tabs button:hover{color:var(--ink)}
+/* the active tab opens into the terminal below it */
+.tabs button[aria-selected=true]{background:var(--well);color:var(--ink)}
+.tabs button[aria-selected=true] .n{color:var(--ember)}
+.tabs button:first-child{border-left:0}
+.tabs button::after{content:"";position:absolute;inset:0 0 auto;height:2px;background:var(--ember);transform-origin:left;transform:scaleX(0)}
+.tabs button[aria-selected=true]::after{transform:scaleX(1)}
+
+.term-body{flex:1;min-height:0;display:flex;flex-direction:column}
+.panes{flex:1;min-height:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+.pane{display:flex;flex-direction:column;min-height:0}
+.pane+.pane{border-left:1px solid color-mix(in srgb,var(--ink) 10%,transparent)}
+.pane h3{margin:0;padding:15px 18px 8px;font:600 13px/1.4 var(--mono);color:var(--ember);letter-spacing:.04em}
+.pane pre{flex:1;margin:0;padding:0 18px 12px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;scrollbar-width:thin}
+.pane .cmd::before{content:"$ ";color:var(--prompt);font-weight:600}
+.pane .out{display:block;color:#bbb2a6}
+.pane .out.fail{color:#ff7866}
+.pane .docs-intro{white-space:normal;text-wrap:balance}
+.pane .exit{display:inline-block;margin:2px 0 0;padding:0 6px;border-radius:4px;background:color-mix(in srgb,var(--fail) 18%,transparent);color:var(--fail);font-size:11.5px}
+.pane .gap{display:block;height:1.1em}
+.pane details{margin:4px 0;color:var(--soft);font-size:.9em}
+.pane summary{cursor:pointer;width:max-content}
+.pane summary:hover{color:var(--ink)}
+
+.bottom{display:grid;grid-template-columns:1fr 1fr;flex:none;border-top:1px solid #ffffff1c;font:400 13px/1.5 var(--mono)}
+.bottom h3{font:500 12px/1.5 var(--mono);margin:0 0 6px;color:#b2a899}
+.result,.stream{padding:12px 18px 14px;border:0}
+.stream{--rows:3}
+.stream h3{letter-spacing:.04em}
+.stream ol{list-style:none;margin:0;padding:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;height:calc(var(--rows) * 1.5em)}
+.stream li{display:grid;grid-template-columns:13em 4.6em 2.6em 1fr;gap:10px;color:#9f968b;white-space:nowrap}
+.stream li.new{color:var(--ink);animation:land .9s ease-out}
+.stream li span:last-child{overflow:hidden;text-overflow:ellipsis}
+@keyframes land{from{background:#ff8a2b33}}
+
+.result{border-left:1px solid #ffffff17;background:linear-gradient(105deg,#ffa43d0b,transparent)}
+.result h3{color:var(--ember)}
+.result p{font:400 18px/1.3 var(--body);margin:0;max-width:46ch;text-wrap:pretty}
+.result.flash p{animation:rise .24s ease-out}
+
+/* Each segment selects one recorded command and its result. */
+.transport{display:flex;align-items:center;gap:6px;flex:none;padding:4px 18px 4px 8px;background:#171411;border-top:1px solid #ffffff17;user-select:none}
+.transport button{cursor:pointer;border:none;background:transparent;min-height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;gap:6px;color:var(--ink);font:500 13px/1 var(--mono);padding:0 12px;position:relative}
+.transport svg{width:16px;height:16px;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.transport button:focus-visible{outline-offset:-4px}
+.transport button:disabled{opacity:.32;cursor:default}
+.transport button:not(:disabled):hover{color:var(--ember)}
+#playback{color:var(--ember);width:104px;z-index:0;gap:8px}
+#playback::before{content:"";position:absolute;z-index:-1;inset:5px 0;border:1px solid #ffa43d42;background:#ffa43d0f;border-radius:100px}
+#playback:hover::before{background:#ffa43d20;border-color:#ffa43d80}
+#playback.ready{color:#211407}
+#playback.ready::before{background:var(--ember);border-color:transparent}
+#playback.ready:hover::before{background:#ffb85e}
+#playback[hidden],#steps[hidden]{display:none}
+.transport:has(#playback[hidden]) #counter{order:1;flex:1;text-align:center}
+.transport:has(#playback[hidden]) #next{order:2}
+#steps{display:flex;flex:1;min-width:0;margin:0 14px 0 22px}
+#steps button{flex:1;min-width:0;padding:0 3px;touch-action:manipulation}
+#steps button::after{content:"";flex:1;border-radius:3px;height:4px;background:#494039}
+#steps button.complete::after{background:#b26a2e}
+#steps button[aria-current=step]::after{background:var(--ember);box-shadow:0 0 11px #ff8a2b63}
+/* hover only where a pointer hovers: on touch screens it sticks to the last tapped step */
+@media(hover:hover){#steps button:hover::after{background:var(--ink)}}
+#counter{font:400 12px/1 var(--mono);color:#b2a899;white-space:nowrap;font-variant-numeric:tabular-nums}
+#counter b{font-weight:600;color:var(--ink)}
+
+.foot{display:flex;justify-content:center;gap:22px;padding:clamp(26px,4vh,38px) 16px;font:400 13px/1 var(--mono);color:var(--soft)}
+.foot a{text-decoration:none;padding:16px 11px;margin:-16px -11px}
+.foot .get,.foot a:hover{color:var(--ink)}
+
+/* Narrow screens share one scrolling transcript across the stacked panes. */
+@media(max-width:1080px){.tabs button{padding:0 10px;font-size:12.5px;gap:6px}.term{font-size:13px}.bottom{font-size:12px}}
+@media(max-width:860px){
+ .caption{margin-bottom:15px;min-height:3.6em;font-size:clamp(21px,5.6vw,26px);align-items:center}
+ .demo{padding:12px clamp(10px,3vw,22px) 0}
+ .term{height:clamp(390px,calc(100svh - 184px),670px);font-size:12px;line-height:1.48}
+ .term-bar{min-height:44px}
+ .tabs button{flex:none;font-size:12px;padding:0 12px;gap:5px}
+ .tabs button .n{font-size:10px}
+ .panes{display:block;overflow:auto;padding:0 12px 12px}
+ .pane{display:block}
+ .pane+.pane{border-left:0;border-top:1px solid #ffffff12;margin-top:12px}
+ .pane h3{font-size:12px;padding:11px 0 5px}
+ .pane pre{padding:0;overflow:visible}
+ .pane .gap{height:.6em}
+ .bottom{display:flex;flex-direction:column;min-height:0}
+ .result{border-left:none;border-top:1px solid #ffffff14;min-height:85px;padding:9px 12px}
+ .result p{font-size:16px;line-height:1.25}
+ .bottom h3{font-size:11px;margin-bottom:3px}
+ .stream{--rows:1;font-size:11px;padding:8px 12px}
+ .stream li{grid-template-columns: minmax(112px, 10.9em) 4.4em 2em 1fr;gap:5px}
+ .stream h3{display:none}
+ .foot{padding-block:23px;font-size:12px;gap:24px}
+ .foot a{padding-inline:12px;margin-inline:-12px}
+}
+/* On a narrow or touch screen the copy button covers the box's full height, borders
+   included, so it is at least 44px tall to tap. */
+/* Phones and touch tablets cannot run the install command, so the intro omits it there. */
+@media(max-width:860px),(pointer:coarse){.install{display:none}}
+@media(max-width:420px){
+ /* tighter intro spacing keeps the scroll hint on a 360x740 first screen */
+ .scene{padding-top:72px;padding-bottom:88px}
+ .tagline{margin-top:22px;font-size:26px}
+}
+@media(max-width:360px){.term{font-size:11.5px}.stream{font-size:10px}}
+@media(max-height:630px){.term{height:clamp(300px,calc(100svh - 24px),430px)}.demo{padding-top:12px}}
+/* A phone on its side: the intro splits into two columns so all of it fits the
+   first screen, and the event stream sits beside the explanation so the panes
+   keep their height. */
+@media(max-height:480px) and (orientation:landscape){
+ .scene{padding:60px clamp(16px,4vw,40px) 68px;column-gap:clamp(20px,3vw,40px);
+  grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);grid-template-areas:"drop act" "tag act" "star act"}
+ .drop{grid-area:drop;align-self:end}
+ .tagline{grid-area:tag;align-self:start;margin-top:14px;font-size:26px}
+ .act{grid-area:act;align-self:center;margin-top:0;text-align:left}
+ .star{grid-area:star;margin-top:16px}
+}
+@media(max-width:860px) and (max-height:480px){
+ .bottom{display:grid;grid-template-columns:1fr 1fr}
+ .result{border-top:0;border-left:1px solid #ffffff14;min-height:0}
+ .stream{--rows:3}
+}
+@media(prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:700px){
+  .transport{gap:0;padding:3px 13px 3px 4px}
+  .transport button{padding:0}
+  .transport svg{width:18px;height:18px}
+  .transport button span,#counter>span:first-child{display:none}
+  #playback{width:44px}
+  #playback::before{inset:3px}
+  #steps{margin:0 10px 0 4px}
+  #steps button{padding:0 2px}
+  #counter{font-size:11px}
+}
+/* When the step buttons would be narrower than 44px beside the controls, they move
+   to a row of their own above them: from 6 steps under 860px, from 4 under 700px,
+   and 8 steps split into two rows of 4 under 420px. */
+@media(max-width:860px){
+  .transport:has(#steps button:nth-child(6)){flex-wrap:wrap}
+  #steps:has(button:nth-child(6)){order:-1;flex-basis:100%;margin:0}
+  #steps:has(button:nth-child(6)) button{min-height:44px}
+  .transport:has(#steps button:nth-child(6)) #counter{margin-left:auto}
+}
+@media(max-width:700px){
+  .transport:has(#steps button:nth-child(4)){flex-wrap:wrap}
+  #steps:has(button:nth-child(4)){order:-1;flex-basis:100%;margin:0}
+  #steps:has(button:nth-child(4)) button{min-height:44px}
+  .transport:has(#steps button:nth-child(4)) #counter{margin-left:auto}
+}
+@media(max-width:420px){
+  #steps:has(button:nth-child(8)){display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <button class="top-mark" id="mark" type="button" aria-label="Light the letters again"></button>
+  <nav aria-label="Site">
+    <a href="#journey">demo</a>
+    <a href="/docs/">docs</a>
+    <a href="/news/">news</a>
+    <a href="https://github.com/manuelschipper/molds">github</a>
+  </nav>
+</header>
+
+<main class="scene" id="scene">
+  <canvas class="fx" id="fx" aria-hidden="true"></canvas>
+  <div class="drop" id="stage">
+    <div class="pool" id="pool"></div>
+    <h1 class="letters" id="letters" role="img" aria-label="molds"></h1>
+  </div>
+  <p class="tagline">A programmable coordination layer for agents, built on Postgres</p>
+  <div class="act">
+    <p class="lead">molds is how swarms of agents share their work. It solves the hard, reusable parts of multi-agent: idempotency, concurrency, and history.</p>
+    <p class="sub">At its most basic, it's a notepad for your agents. Add rules and states to build what you want, or let your swarm decide how it self-organizes.</p>
+  </div>
+  <div class="install" role="region" aria-label="Install molds">
+    <span class="install-cmd"><code id="install-command">curl -fsSL <span>https://molds.dev/install | sh</span></code></span>
+    <button class="install-copy" id="copy-install" type="button" aria-label="Copy install command" aria-live="polite" hidden>copy</button>
+  </div>
+  <a class="star" id="star" href="https://github.com/manuelschipper/molds"><span class="clay"><canvas id="star-shape" width="120" height="120"></canvas></span><span class="star-label">GitHub</span></a>
+  <a class="nudge" href="#stale-writes">watch two agents edit one plan<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7l5 5 5-5"/></svg></a>
+</main>
+
+<section class="demo" id="journey" aria-label="One mold across agents">
+  <div class="caption" aria-live="polite">
+    <p>A mold is a shared document. Every edit has a history.</p>
+    <p hidden>Two agents edit the same plan. Both start at revision 2.</p>
+    <p hidden>The reply gets lost. Can the agent safely try again?</p>
+    <p hidden>One worker stalls. Another picks up the review.</p>
+    <p hidden>The team requires a review before a task can close.</p>
+    <p hidden>Check on both tasks with one SQL query.</p>
+    <p hidden>An agent creates an epic. A worker claims its first task.</p>
+  </div>
+  <div class="stage">
+    <div class="term">
+      <div class="term-bar">
+        <div class="tabs" role="tablist" aria-label="Scenes">
+          <button type="button" role="tab" id="tab-0" aria-controls="journey-panel" aria-selected="true" tabindex="0"><span class="n">01</span>One mold</button>
+          <button type="button" role="tab" id="tab-1" aria-controls="journey-panel" aria-selected="false" tabindex="-1"><span class="n">02</span>Stale writes</button>
+          <button type="button" role="tab" id="tab-2" aria-controls="journey-panel" aria-selected="false" tabindex="-1"><span class="n">03</span>Retries</button>
+          <button type="button" role="tab" id="tab-3" aria-controls="journey-panel" aria-selected="false" tabindex="-1"><span class="n">04</span>Leases</button>
+          <button type="button" role="tab" id="tab-4" aria-controls="journey-panel" aria-selected="false" tabindex="-1"><span class="n">05</span>Rules</button>
+          <button type="button" role="tab" id="tab-5" aria-controls="journey-panel" aria-selected="false" tabindex="-1"><span class="n">06</span>SQL</button>
+          <button type="button" role="tab" id="tab-6" aria-controls="journey-panel" aria-selected="false" tabindex="-1"><span class="n">07</span>Build</button>
+        </div>
+      </div>
+      <div class="term-body" id="journey-panel" role="tabpanel" aria-labelledby="tab-0">
+        <div class="panes" id="panes"></div>
+        <div class="bottom">
+          <div class="stream"><h3>event stream</h3><ol id="stream"></ol></div>
+          <div class="result" role="status"><h3 id="detail"></h3><p id="meaning"></p></div>
+        </div>
+      </div>
+      <div class="transport" role="group" aria-label="Demo playback">
+        <button type="button" id="previous" aria-label="Previous step" aria-keyshortcuts="ArrowLeft"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12.5 4-6 6 6 6"/></svg><span>Back</span></button>
+        <button type="button" id="playback" aria-label="Play"><svg viewBox="0 0 20 20" aria-hidden="true"></svg><span>Play</span></button>
+        <button type="button" id="next" aria-label="Next step" aria-keyshortcuts="ArrowRight"><span>Next</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7.5 4 6 6-6 6"/></svg></button>
+        <div id="steps" role="group" aria-label="Steps in this tab"></div>
+        <span id="counter"><span>Step </span><b></b> / <span id="total"></span></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer class="foot">
+  <a class="get" href="https://github.com/manuelschipper/molds#install">get started ↗</a>
+  <a href="/docs/">docs</a>
+  <a href="/news/">news</a>
+  <a href="https://github.com/manuelschipper/molds">github</a>
+  <a href="https://github.com/manuelschipper/molds/blob/main/LICENSE">MIT</a>
+</footer>
+
+<!-- Heat haze: hot letters waver. The script drives the displacement scale. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="haze" x="-25%" y="-35%" width="150%" height="170%">
+    <feTurbulence id="haze-noise" type="fractalNoise" baseFrequency="0.011 0.045" numOctaves="2" seed="4" result="n"/>
+    <feDisplacementMap id="haze-move" in="SourceGraphic" in2="n" scale="0" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
+
+<script>
+(async () => {
+  const LETTERS = __LETTERS__;
+  const $ = id => document.getElementById(id);
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const scene = $("scene"), stage = $("stage"), row = $("letters"), pool = $("pool"), starLink = $("star");
+
+  // The clay M doubles as the tab icon.
+  const icon = document.createElement("link");
+  icon.rel = "icon";
+  icon.href = getComputedStyle(document.documentElement).getPropertyValue("--mark").trim().replace(/^url\(["']?|["']?\)$/g, "");
+  document.head.append(icon);
+
+  /* ---------- colour of clay at a temperature ---------- */
+  // A cold piece shows its own colour. As it heats, what it emits takes over:
+  // dull red, cherry, orange, yellow, near white.
+  const BASE = [228, 219, 204];
+  const GLOW = [[0, 0, 0, 0], [.16, 58, 8, 3], [.34, 150, 26, 6], [.54, 244, 84, 14], [.76, 255, 170, 56], [1, 255, 246, 214]];
+  const COLOR = new Uint32Array(256);   // 0x00BBGGRR for a temperature 0..255
+  for (let c = 0; c < 256; c++) {
+    const t = c / 255;
+    let j = 1; while (GLOW[j][0] < t) j++;
+    const a = GLOW[j - 1], b = GLOW[j], f = (t - a[0]) / (b[0] - a[0]), cover = Math.min(1, t * 2.2);
+    const ch = n => Math.min(255, Math.round(BASE[n] * (1 - cover) + a[n + 1] + (b[n + 1] - a[n + 1]) * f));
+    COLOR[c] = ch(0) | ch(1) << 8 | ch(2) << 16;
+  }
+
+  // Three box blurs, close to a Gaussian. Outside the shape counts as empty.
+  function blur(src, w, h, r) {
+    let from = src; const one = new Float32Array(w * h), two = new Float32Array(w * h), span = 2 * r + 1;
+    for (let pass = 0; pass < 3; pass++) {
+      for (let y = 0; y < h; y++) {
+        let sum = 0; const o = y * w;
+        for (let x = 0; x <= r && x < w; x++) sum += from[o + x];
+        for (let x = 0; x < w; x++) {
+          one[o + x] = sum / span;
+          if (x + r + 1 < w) sum += from[o + x + r + 1];
+          if (x - r >= 0) sum -= from[o + x - r];
+        }
+      }
+      for (let x = 0; x < w; x++) {
+        let sum = 0;
+        for (let y = 0; y <= r && y < h; y++) sum += one[y * w + x];
+        for (let y = 0; y < h; y++) {
+          two[y * w + x] = sum / span;
+          if (y + r + 1 < h) sum += one[(y + r + 1) * w + x];
+          if (y - r >= 0) sum -= one[(y - r) * w + x];
+        }
+      }
+      from = two;
+    }
+    return two;
+  }
+
+  // Reads the shape drawn on a canvas and returns what paint() needs.
+  function clay(cv) {
+    const w = cv.width, h = cv.height, n = w * h, ctx = cv.getContext("2d");
+    const im = ctx.getImageData(0, 0, w, h), px = new Uint32Array(im.data.buffer);
+    const alpha = new Float32Array(n); let count = 0;
+    for (let k = 0; k < n; k++) { const a = px[k] >>> 24; alpha[k] = a / 255; if (a) count++; }
+    // How deep inside the clay each pixel sits: thin strokes and edges score
+    // low and cool first; the thick core holds its heat.
+    const depth = blur(alpha, w, h, Math.max(2, Math.round(w * .06)));
+    let max = 0; for (let k = 0; k < n; k++) if (depth[k] > max) max = depth[k];
+    const at = new Uint32Array(count), level = new Uint8Array(count), opacity = new Uint32Array(count);
+    for (let k = 0, m = 0; k < n; k++) {
+      const a = px[k] >>> 24; if (!a) continue;
+      at[m] = k; opacity[m] = a << 24;
+      level[m++] = Math.round(63 * Math.min(1, Math.max(0, (depth[k] / max - .3) / .6)));
+    }
+    return { ctx, im, px, at, level, opacity, w, h };
+  }
+
+  /* ---------- the pieces: five letters and a star ---------- */
+  const total = Object.values(LETTERS).reduce((s, l) => s + l.w, 0);
+  const letters = await Promise.all([..."molds"].map(async (ch, i) => {
+    const src = LETTERS[ch];
+    const wrap = document.createElement("span"), cv = document.createElement("canvas");
+    wrap.className = "clay"; wrap.style.width = (src.w / total * 88.4) + "%"; // 88.4% letters + 4 gaps of 2.9%
+    cv.width = src.w; cv.height = src.h;
+    wrap.append(cv); row.append(wrap);
+    const img = new Image(); img.src = src.src; await img.decode();
+    cv.getContext("2d").drawImage(img, 0, 0);
+    return { i, wrap, heavy: i === 4, ...clay(cv) };
+  }));
+  // The star is one more piece of clay, cut here rather than from the wordmark.
+  const starShape = $("star-shape"), cut = starShape.getContext("2d");
+  cut.translate(60, 63); cut.beginPath();
+  for (let k = 0; k < 10; k++) { const r = k % 2 ? 24 : 50, a = -Math.PI / 2 + k * Math.PI / 5; cut.lineTo(r * Math.cos(a), r * Math.sin(a)); }
+  cut.closePath(); cut.lineJoin = "round"; cut.lineWidth = 12; cut.fill(); cut.stroke();
+  const star = { i: 5, wrap: starShape.parentElement, star: true, ...clay(starShape) };
+  const pieces = [...letters, star];
+
+  const shades = new Uint32Array(64);
+  function paint(P, heat, time) {
+    if (heat === 0 && P.painted === 0) return;
+    P.painted = heat;
+    for (let v = 0; v < 64; v++) {
+      let t = heat <= 0 ? 0 : Math.pow(heat, 1.75 - 1.3 * v / 63);
+      if (heat > .02) t *= 1 + .035 * Math.sin(time * 9 + v * .04 + P.i);   // embers breathe
+      shades[v] = COLOR[Math.max(0, Math.min(255, t * 255 | 0))];
+    }
+    const { px, at, level, opacity } = P;
+    for (let k = 0; k < at.length; k++) px[at[k]] = shades[level[k]] | opacity[k];
+    P.ctx.putImageData(P.im, 0, 0);
+  }
+
+  /* ---------- particles: dust on each landing, sparks and embers once it lights ---------- */
+  const fx = $("fx"), pen = fx.getContext("2d");
+  let parts = [];
+  function size() {
+    const r = fx.getBoundingClientRect(), d = devicePixelRatio || 1;
+    fx.width = r.width * d; fx.height = r.height * d; pen.setTransform(d, 0, 0, d, 0, 0);
+  }
+  size(); addEventListener("resize", size);
+  const box = P => { const a = P.wrap.getBoundingClientRect(), c = fx.getBoundingClientRect(); return { x: a.left - c.left, y: a.top - c.top, w: a.width, h: a.height }; };
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  function sparks(P, n) {
+    const b = box(P);
+    for (let k = 0; k < n; k++) parts.push({ kind: "spark", x: b.x + rnd(.1, .9) * b.w, y: b.y + b.h - 2, vx: rnd(-520, 520), vy: -rnd(160, 760), life: 1, fade: 1 / rnd(.35, .9) });
+  }
+  function dust(P, n) {
+    const b = box(P);
+    for (let k = 0; k < n; k++) parts.push({ kind: "dust", x: b.x + rnd(.05, .95) * b.w, y: b.y + b.h, vx: rnd(40, 150) * (Math.random() < .5 ? -1 : 1), vy: -rnd(15, 80), r: rnd(1, 3.2), life: 1, fade: 1 / rnd(.5, .9) });
+  }
+  function ember(P) {
+    // Leave from a random point on the shape itself, not its bounding box.
+    const b = box(P), p = P.at[Math.random() * P.at.length | 0];
+    parts.push({ kind: "ember", x: b.x + (p % P.w) / P.w * b.w, y: b.y + (p / P.w | 0) / P.h * b.h, vx: rnd(-22, 22), vy: -rnd(26, 110), r: rnd(.8, 2.2), life: 1, fade: 1 / rnd(1.1, 2.8), hue: rnd(18, 46) });
+  }
+  function drawParts(dt) {
+    pen.clearRect(0, 0, fx.width, fx.height);
+    parts = parts.filter(p => p.life > 0);
+    for (const p of parts) {
+      p.life -= p.fade * dt;
+      if (p.kind === "spark") { p.vy += 2300 * dt; p.vx *= 1 - 1.2 * dt; }
+      else if (p.kind === "dust") { p.vy += 190 * dt; p.vx *= 1 - 2.4 * dt; }
+      else { p.vx += rnd(-90, 90) * dt; p.vy *= 1 - .3 * dt; }
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      const life = Math.max(0, p.life);
+      pen.globalCompositeOperation = p.kind === "dust" ? "source-over" : "lighter";
+      if (p.kind === "spark") {
+        pen.globalAlpha = life; pen.strokeStyle = `hsl(${30 + life * 18} 100% ${58 + life * 30}%)`; pen.lineWidth = 1.7; pen.lineCap = "round";
+        pen.beginPath(); pen.moveTo(p.x, p.y); pen.lineTo(p.x - p.vx * .022, p.y - p.vy * .022); pen.stroke();
+      } else {
+        pen.globalAlpha = p.kind === "dust" ? life * .4 : life;
+        pen.fillStyle = p.kind === "dust" ? "#B9AF9F" : `hsl(${p.hue} 100% ${52 + life * 28}%)`;
+        pen.beginPath(); pen.arc(p.x, p.y, p.r, 0, 7); pen.fill();
+      }
+    }
+    pen.globalAlpha = 1;
+  }
+
+  /* ---------- the timeline ---------- */
+  // Heat of a piece at a time: a rise, a short hold, then cooling that slows
+  // as it goes, like a real coal. It never drops below its floor.
+  function heatOf(P, t) {
+    const h = P.heat;
+    if (!h) return 0;
+    const dt = t - h.start;
+    if (dt < 0) return h.from;
+    if (dt < h.rise) { const e = dt / h.rise; return h.from + (1 - h.from) * e * e * (3 - 2 * e); }
+    const u = (dt - h.rise - h.hold) / h.cool;
+    if (u <= 0) return 1;
+    if (u >= 1.3) return h.floor;
+    return Math.max(h.floor, Math.exp(-3.2 * u) * (u < 1 ? 1 : 1 - (u - 1) / .3));
+  }
+  const GRAVITY = 5200, STIFF = 420, DAMP = 22;
+  let now = 0, events = [], shake = null;
+  const at = (time, fn) => events.push({ time, fn });
+
+  function drop(P, push) {
+    P.state = "fall"; P.y = -(P.wrap.getBoundingClientRect().bottom + 60); P.speed = push;
+    P.wrap.style.visibility = "visible";
+  }
+  function land(P, speed) {
+    P.state = "rest"; P.y = 0;
+    P.squashSpeed += speed * .0032 * (P.heavy ? 1.35 : 1);
+    dust(P, P.star ? 8 : P.heavy ? 30 : 18);
+    if (P.star) {
+      // The star lights a moment after landing and cools only as far as a steady glow.
+      const lit = now + .08;
+      P.heat = { start: lit, rise: .5, hold: .5, cool: 4, from: 0, floor: .5 };
+      at(lit, () => { sparks(P, 14); starLink.classList.add("lit"); });
+      return;
+    }
+    shake = { start: now, size: P.heavy ? 7 : 3 };
+    // The neighbours feel it.
+    for (const N of letters) if (N !== P && N.state === "rest") N.hopSpeed -= speed * (P.heavy ? .12 : .075) / Math.abs(N.i - P.i);
+    if (P.heavy) {
+      // The S strikes, and the fire runs back through the word from it. As the
+      // glow fades the words settle in, and the star falls last.
+      const lit = now + .12, settle = lit + .14;
+      light(lit, 4, { rise: .47, hold: .5, cool: 4.8 });
+      at(settle, () => scene.classList.add("settle-1"));
+      at(settle + .22, () => scene.classList.add("settle-2"));
+      at(settle + .55, () => drop(star, 0));
+    }
+  }
+  // Fire the word in a wave that starts at letter `origin`.
+  function light(start, origin, shape) {
+    letters.forEach(L => { L.heat = { ...shape, start: start + Math.abs(origin - L.i) * .11, from: heatOf(L, now), floor: 0 }; });
+    at(start, () => sparks(letters[origin], 26));
+  }
+  function run() {
+    letters.forEach(L => paint(L, 0, 0));
+    if (calm) { paint(star, .5, 0); starLink.classList.add("lit"); return; }
+    // Hide the text at once; only its return is eased.
+    scene.classList.add("snap", "hazy"); void scene.offsetWidth; scene.classList.remove("snap");
+    pieces.forEach(P => {
+      Object.assign(P, { state: "wait", y: 0, speed: 0, squash: 0, squashSpeed: 0, hop: 0, hopSpeed: 0, heat: null });
+      P.wrap.style.visibility = "hidden";
+    });
+    paint(star, 0, 0);
+    let t = .04;
+    letters.forEach(L => {
+      const start = L.heavy ? t + .16 : t;       // the S hesitates, then drops hardest
+      at(start, () => drop(L, L.heavy ? 500 : 0));
+      t = start + .17;
+    });
+    requestAnimationFrame(frame);
+  }
+
+  const hazeNoise = $("haze-noise"), hazeMove = $("haze-move");
+  let last = performance.now();
+  function frame(stamp) {
+    const dt = Math.min(.033, (stamp - last) / 1000); last = stamp; now += dt;
+    events = events.filter(e => e.time > now || (e.fn(), false));
+    let warmth = 0;
+    for (const P of pieces) {
+      if (P.state === "fall") {
+        P.speed += GRAVITY * dt; P.y += P.speed * dt;
+        if (P.y >= 0) land(P, P.speed);
+      }
+      P.squashSpeed += (-STIFF * P.squash - DAMP * P.squashSpeed) * dt; P.squash += P.squashSpeed * dt;
+      if (P.hop < 0 || P.hopSpeed) {
+        P.hopSpeed += 2400 * dt; P.hop += P.hopSpeed * dt;
+        if (P.hop >= 0) { P.squashSpeed += P.hopSpeed * .012; P.hop = 0; P.hopSpeed = 0; }
+      }
+      const heat = heatOf(P, now), glow = Math.pow(heat, 1.5);
+      paint(P, heat, now);
+      if (!P.star) warmth = Math.max(warmth, heat);
+      if (Math.random() < heat * (P.star ? .05 : .55)) ember(P);
+      P.wrap.style.filter = heat > .015
+        ? `${P.star ? "" : "url(#haze) "}drop-shadow(0 0 ${6 + 10 * heat}px rgba(255,138,43,${.9 * glow})) drop-shadow(0 0 ${20 + 34 * heat}px rgba(255,96,22,${.6 * glow}))`
+        : "";
+      P.wrap.style.transform = `translateY(${P.y + P.hop}px) scale(${1 + P.squash * .55},${1 - P.squash})`;
+    }
+    hazeMove.setAttribute("scale", (7 * warmth).toFixed(2));
+    hazeNoise.setAttribute("baseFrequency", `0.011 ${(.045 + .012 * Math.sin(now * 1.7)).toFixed(4)}`);
+    pool.style.opacity = Math.pow(warmth, 1.2);
+    if (shake) {
+      const age = now - shake.start;
+      stage.style.transform = age < .3 ? `translateY(${shake.size * Math.sin(age * 55) * (1 - age / .3)}px)` : "";
+      if (age >= .3) shake = null;
+    }
+    drawParts(dt);
+    requestAnimationFrame(frame);
+  }
+
+  // Press a letter to put it back in the fire.
+  letters.forEach(L => L.wrap.addEventListener("pointerdown", () => {
+    if (L.state !== "rest") return;
+    L.heat = { start: now, rise: .15, hold: .25, cool: 3.5, from: heatOf(L, now), floor: 0 };
+    L.squashSpeed += 2.4; sparks(L, 10);
+  }));
+  // The clay M in the corner fires the whole word again, from the M this time.
+  $("mark").addEventListener("click", () => {
+    if (letters.every(L => L.state === "rest")) light(now, 0, { rise: .5, hold: .6, cool: 5 });
+  });
+  run();
+})();
+</script>
+
+<script>
+const nudge = document.querySelector(".nudge");
+function updateNudge() {
+  const hero = nudge.parentElement.getBoundingClientRect();
+  nudge.classList.toggle("gone", hero.bottom < Math.min(innerHeight, hero.height) - 24);
+}
+addEventListener("scroll", updateNudge, { passive: true });
+addEventListener("resize", updateNudge);
+updateNudge();
+
+const copyInstall = document.getElementById("copy-install");
+if (copyInstall && navigator.clipboard) {
+  copyInstall.hidden = false;
+  let resetCopyTimer;
+  copyInstall.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(document.getElementById("install-command").textContent);
+      copyInstall.textContent = "copied";
+    } catch {
+      copyInstall.textContent = "select to copy";
+    }
+    clearTimeout(resetCopyTimer);
+    resetCopyTimer = setTimeout(() => { copyInstall.textContent = "copy"; }, 1800);
+  });
+}
+</script>
+
+<script>
+/* Each tab opens on its first recorded result and waits for Play. */
+(() => {
+  const DEMO = __DEMO__;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const mobile = matchMedia("(max-width:860px)");
+  const $ = id => document.getElementById(id);
+  const panes = $("panes"),
+    panel = $("journey-panel"),
+    stream = $("stream"),
+    playback = $("playback");
+  const strip = document.querySelector(".tabs"),
+    tabs = [...strip.children],
+    captions = [...document.querySelectorAll(".caption p")];
+  const explanations = {
+    "one-mold": [
+      ["work-1 · revision 1", "The planner creates a task called “Ship login rate limiting”."],
+      ["work-1 · revision 2", "The plan now limits failed logins to five per minute per IP."],
+      ["work-1 · revision 2", "The next agent can read the plan and the revision it came from."],
+    ],
+    "stale-writes": [
+      ["work-1 · revision 3", "Agent A adds a lockout after 20 failed attempts."],
+      ["work-1 · still revision 3", "The older edit would erase the lockout. Agent B has to read the new plan."],
+      ["work-1 · still revision 3", "Agent B reads the new plan and sees the lockout rule."],
+      ["work-1 · revision 4", "Agent B keeps the lockout and adds a limit per account. Both edits are saved."],
+    ],
+    retries: [
+      ["work-2 · revision 1", "The audit task was created, but the agent missed the reply."],
+      ["work-2 · still revision 1", "The same key returns the original result. Only one audit task exists."],
+      ["work-2 · still revision 1", "The last request changed the title. A different request needs a new key."],
+    ],
+    leases: [
+      ["work-1 · review", "Worker 1 claims the review for three seconds."],
+      ["work-1 · review", "Worker 2 has to wait while worker 1 holds the lease."],
+      ["work-1 · review", "Four seconds pass without a heartbeat. The lease has expired."],
+      ["work-1 · review", "Worker 2 claims the review with a new token."],
+      ["work-1 · review", "Worker 1’s expired token fails. Worker 2 keeps the review."],
+    ],
+    workflow: [
+      ["task · allowed moves", "The lead allows tasks to move from open to review."],
+      ["task · allowed moves", "From review, the next allowed move is closed."],
+      ["task · restricted mode", "These rules now apply to every task in the project."],
+      ["work-2 · open", "The audit task can’t skip review."],
+      ["work-2 · review", "The audit task is ready for review. It can close after that."],
+    ],
+    sql: [["work · two tasks", "Agent B last edited the open login task. Agent A moved the audit task into review."]],
+    build: [
+      ["molds docs start", "The agent reads the setup guide built into the CLI."],
+      ["work · types", "The project can now group tasks into epics."],
+      ["task · part-of → epic", "A task can link to its parent epic."],
+      ["work-3 · epic", "The agent creates an epic called “Harden login”."],
+      ["work-4 · task", "The first task is to rate-limit logins."],
+      ["work-4 · part-of · work-3", "The agent links the task to its epic."],
+      ["work-4 · build", "A worker claims the task."],
+      ["work-4 · review", "The worker submits the task for review using its lease token."],
+    ],
+  };
+  const node = (tag, cls, text) => {
+    const el = document.createElement(tag);
+    el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  };
+  const stage = document.querySelector(".stage"),
+    caption = document.querySelector(".caption");
+  const hero = document.querySelector(".scene");
+  const previous = $("previous"),
+    next = $("next"),
+    steps = $("steps"),
+    counter = $("counter");
+  let index = -1,
+    step = 0,
+    mode = "ready",
+    visible = false;
+  let timer, remaining, deadline;
+  function showExplanation(heading, body) {
+    $("detail").textContent = heading;
+    $("meaning").textContent = body;
+    const result = $("detail").parentElement;
+    result.classList.remove("flash");
+    void result.offsetWidth;
+    result.classList.add("flash");
+  }
+  function appendEvents(items, fresh) {
+    for (const e of items) {
+      const li = node("li", fresh ? "new" : "");
+      for (const t of [e.type, e.mold ?? "–", e.revision ? "r" + e.revision : "", e.actor])
+        li.append(node("span", "", t));
+      stream.append(li);
+      while (stream.childElementCount > 12) stream.firstChild.remove();
+    }
+  }
+  function selectTab(i) {
+    index = i;
+    tabs.forEach((t, k) => {
+      t.tabIndex = i === k ? 0 : -1;
+      t.setAttribute("aria-selected", i === k);
+    });
+    captions.forEach((c, k) => (c.hidden = k !== i));
+    panel.setAttribute("aria-labelledby", tabs[i].id);
+    const box = tabs[i].getBoundingClientRect();
+    strip.scrollTo({
+      left: strip.scrollLeft + box.left - strip.getBoundingClientRect().left - (strip.clientWidth - box.width) / 2,
+      behavior: calm ? "instant" : "smooth",
+    });
+  }
+  function showOutput(pre, s) {
+    const out = s.out.trimEnd();
+    if (s.cmd === "molds docs start | head -n 4") {
+      // Keep the Markdown heading and blank line. Let the pane wrap the paragraph.
+      const [heading, paragraph] = out.split("\n\n");
+      pre.append(node("span", "out", heading), "\n", node("span", "out docs-intro", paragraph));
+    } else if (s.cmd === "molds show work-1" && out.startsWith("<!--")) {
+      const cut = out.indexOf("-->") + 3;
+      const header = node("details", "header");
+      header.append(node("summary", "", "document metadata"), node("div", "", out.slice(0, cut)));
+      header.addEventListener("toggle", () => {
+        if (header.open && header.isConnected) pausePlayback();
+      });
+      pre.append(header, node("span", "out", out.slice(cut).trimStart()));
+    } else if (out) pre.append(node("span", s.exit ? "out fail" : "out", out));
+    if (s.exit) pre.append(node("span", "exit", "exit " + s.exit));
+  }
+  const scene = () => DEMO.scenes[index];
+  const atEnd = () => step === scene().steps.length - 1;
+  function updateControls() {
+    const single = scene().steps.length === 1;
+    const label = atEnd() ? "Replay" : mode === "playing" ? "Pause" : mode === "paused" ? "Resume" : "Play";
+    playback.hidden = single;
+    steps.hidden = single;
+    playback.classList.toggle("ready", mode === "ready" && !atEnd());
+    playback.title = label;
+    playback.setAttribute("aria-label", label);
+    playback.lastElementChild.textContent = label;
+    playback.firstElementChild.innerHTML = atEnd()
+      ? '<path d="M4 8a6.4 6.4 0 1 1 1 6M4 3v5h5"/>'
+      : mode === "playing"
+        ? '<path d="M7 4v12m6-12v12" stroke-width="3"/>'
+        : '<path d="M5 3l11 7-11 7Z" fill="currentColor" stroke="none"/>';
+    previous.disabled = step === 0 && index === 0;
+    next.disabled = atEnd() && index === tabs.length - 1;
+    previous.title = (step === 0 && index > 0 ? "Previous tab, last step" : "Previous step") + " (←)";
+    next.title = (atEnd() && index < tabs.length - 1 ? "Next tab, first step" : "Next step") + " (→)";
+    counter.querySelector("b").textContent = step + 1;
+    $("total").textContent = scene().steps.length;
+    [...steps.children].forEach((b, k) => {
+      b.classList.toggle("complete", k < step);
+      if (k === step) b.setAttribute("aria-current", "step");
+      else b.removeAttribute("aria-current");
+    });
+  }
+  function stopTimer() {
+    if (timer == null) return;
+    clearTimeout(timer);
+    timer = null;
+    remaining = Math.max(0, deadline - performance.now());
+  }
+  function scheduleNextStep() {
+    deadline = performance.now() + remaining;
+    timer = setTimeout(() => renderStep(index, step + 1, true), remaining);
+  }
+  function pausePlayback() {
+    if (mode !== "playing") return;
+    stopTimer();
+    mode = "paused";
+    updateControls();
+  }
+  // Only Play, Replay and the timer may advance a scene. Every manual jump waits.
+  function renderStep(i, k, playing = false) {
+    stopTimer();
+    if (i !== index) {
+      selectTab(i);
+      steps.replaceChildren();
+      explanations[scene().id].forEach(([, body], position) => {
+        const b = node("button", "");
+        b.type = "button";
+        b.title = "Step " + (position + 1) + " · " + body;
+        b.setAttribute("aria-label", b.title);
+        b.onclick = () => seekStep(i, position);
+        steps.append(b);
+      });
+    }
+    step = k;
+    mode = playing && !atEnd() ? "playing" : "ready";
+    updateControls();
+    panes.replaceChildren();
+    stream.replaceChildren();
+    const boxes = {};
+    for (const actor of scene().panes) {
+      const pane = node("div", "pane"),
+        box = node("pre", "");
+      pane.append(node("h3", "", actor), box);
+      panes.append(pane);
+      boxes[actor] = box;
+    }
+    // Rebuild from the recording so going back also rewinds the event stream.
+    for (const before of DEMO.scenes.slice(0, i)) for (const s of before.steps) appendEvents(s.events, false);
+    for (const [j, s] of scene()
+      .steps.slice(0, k + 1)
+      .entries()) {
+      const box = boxes[s.pane];
+      if (box.childNodes.length) box.append(node("span", "gap"));
+      box.append(node("span", "cmd", s.cmd), "\n");
+      showOutput(box, s);
+      appendEvents(s.events, j === k);
+    }
+    showExplanation(...explanations[scene().id][k]);
+    const current = scene().steps[k],
+      active = boxes[current.pane];
+    if (mobile.matches) {
+      panes.scrollTop = 0;
+      const delta = active.getBoundingClientRect().bottom - panes.getBoundingClientRect().bottom;
+      if (delta > 0) panes.scrollTop = delta + 12;
+    } else {
+      for (const box of Object.values(boxes)) box.scrollTop = box.scrollHeight;
+    }
+    onScroll();
+    if (mode === "playing") {
+      remaining = current.exit ? 5500 : 4000;
+      scheduleNextStep();
+    }
+  }
+  function seekStep(i, k) {
+    const hash = "#" + DEMO.scenes[i].id;
+    if (location.hash !== hash) history.replaceState(null, "", hash);
+    renderStep(i, k);
+  }
+  function moveStep(direction) {
+    if (direction < 0 && !previous.disabled) {
+      if (step === 0) seekStep(index - 1, DEMO.scenes[index - 1].steps.length - 1);
+      else seekStep(index, step - 1);
+    } else if (direction > 0 && !next.disabled) {
+      if (atEnd()) seekStep(index + 1, 0);
+      else seekStep(index, step + 1);
+    }
+  }
+  previous.onclick = () => moveStep(-1);
+  next.onclick = () => moveStep(1);
+  playback.onclick = () => {
+    if (mode === "playing") pausePlayback();
+    else if (mode === "paused") {
+      mode = "playing";
+      updateControls();
+      scheduleNextStep();
+    } else if (scene().steps.length > 1) {
+      renderStep(index, atEnd() ? 0 : step + 1, true);
+    }
+  };
+  tabs.forEach((t, i) => t.addEventListener("click", () => seekStep(i, 0)));
+  strip.addEventListener("keydown", e => {
+    const to = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (to == null) return;
+    e.preventDefault();
+    const i = (to + tabs.length) % tabs.length;
+    tabs[i].focus({ preventScroll: true });
+    seekStep(i, 0);
+  });
+  document.addEventListener("keydown", e => {
+    if (!visible || e.defaultPrevented || e.altKey || e.ctrlKey || e.shiftKey || e.metaKey) return;
+    if (
+      !stage.contains(e.target) &&
+      e.target !== document.body &&
+      !e.target.matches('.nudge,.top a[href="#journey"]')
+    )
+      return;
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    moveStep(e.key === "ArrowRight" ? 1 : -1);
+  });
+  function openDemo() {
+    const i = DEMO.scenes.findIndex(s => s.id === location.hash.slice(1));
+    if (i < 0 && location.hash !== "#journey") return;
+    renderStep(i < 0 ? 0 : i, 0);
+    $("journey").scrollIntoView({ behavior: calm ? "instant" : "smooth" });
+  }
+  addEventListener("hashchange", openDemo);
+  for (const link of document.querySelectorAll('.nudge,.top a[href="#journey"]'))
+    link.onclick = e => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      e.preventDefault();
+      history.pushState(null, "", link.hash);
+      openDemo();
+    };
+  const clamp = x => Math.max(0, Math.min(1, x));
+  function smooth(x) {
+    const t = clamp(x);
+    return t * t * (3 - 2 * t);
+  }
+  // The reveal follows scroll position in both directions, even before playback starts.
+  function unfoldTerminal() {
+    const rect = stage.getBoundingClientRect();
+    const height = Math.min(rect.height, innerHeight * 0.78);
+    const progress = (innerHeight - rect.top) / height;
+    if (!calm) {
+      if (scrollY > 24 && !hero.classList.contains("settle-2")) hero.classList.add("settle-1", "settle-2");
+      const tab = tabs[index].getBoundingClientRect();
+      const focus = smooth((progress - 0.43) / 0.4);
+      const spread = smooth(progress / 0.26) * (1 - focus + (focus * tab.width) / (rect.width - 24));
+      const open = smooth((progress - 0.21) / 0.54);
+      const heat = smooth(progress / 0.2) * (1 - smooth((progress - 0.39) / 0.56));
+      const offset = tab.left + tab.width / 2 - (rect.left + rect.width / 2);
+      stage.style.setProperty("--shift", focus * offset + "px");
+      stage.style.setProperty("--spread", spread);
+      stage.style.setProperty("--heat", heat);
+      stage.style.setProperty("--unfold", open);
+      stage.style.setProperty("--fold", (1 - open) * 100 + "%");
+      const reveal = smooth((innerHeight - caption.getBoundingClientRect().top) / Math.min(170, innerHeight * 0.23));
+      caption.style.opacity = reveal;
+      caption.style.transform = "translateY(" + (1 - reveal) * 14 + "px)";
+    }
+    const inView = progress >= 0.91 && rect.bottom >= height * 0.87;
+    if (visible !== inView) {
+      visible = inView;
+      if (!visible) pausePlayback();
+    }
+  }
+  let pending = false;
+  function onScroll() {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      unfoldTerminal();
+    });
+  }
+  addEventListener("scroll", onScroll, { passive: true });
+  addEventListener("resize", onScroll);
+  strip.addEventListener("scroll", onScroll, { passive: true });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) pausePlayback();
+  });
+  new ResizeObserver(onScroll).observe(document.body);
+  const fromLink = DEMO.scenes.findIndex(s => s.id === location.hash.slice(1));
+  renderStep(Math.max(0, fromLink), 0);
+  unfoldTerminal();
+  if (location.hash) addEventListener("load", () => document.fonts.ready.then(openDemo), { once: true });
+})();
+</script>
+</body>
+</html>

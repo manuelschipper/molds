@@ -1,0 +1,29 @@
+{
+  "description": "A write whose --base-revision is no longer current fails cas_conflict.",
+  "steps": [
+    {
+      "name": "create the project",
+      "run": ["molds", "projects", "create", "demo", "--json"]
+    },
+    {
+      "name": "create a mold at revision 1",
+      "run": ["molds", "--project", "demo", "create", "First", "--json"],
+      "expect": {"json": {"/result/id": "demo-1", "/result/revision": 1}}
+    },
+    {
+      "name": "retitle it from revision 1",
+      "run": ["molds", "title", "demo-1", "Second", "--base-revision", "1", "--json"],
+      "expect": {"json": {"/result/revision": 2}}
+    },
+    {
+      "name": "retitling again from revision 1 is refused",
+      "run": ["molds", "title", "demo-1", "Third", "--base-revision", "1", "--json"],
+      "expect": {"exit": 20, "json": {"/error": "cas_conflict", "/current_revision": 2}}
+    },
+    {
+      "name": "the title is unchanged",
+      "run": ["molds", "show", "demo-1", "--json"],
+      "expect": {"json": {"/result/document/title": "Second", "/result/document/revision": 2}}
+    }
+  ]
+}

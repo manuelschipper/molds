@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://molds.dev/schema/batch-operation-v1.json",
+  "title": "molds batch operation",
+  "description": "A document-mutating operation must carry base_revision when its target mold existed before the batch, and must omit it when the target was created earlier in the same batch through an alias. This depends on durable state, so it is enforced at runtime, not by this schema. section_append and edge operations are lock-free and keep base_revision optional in both cases; an edge's base_revision guards its from mold.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["op", "title"],
+      "properties": {
+        "op": { "const": "create" },
+        "title": { "type": "string" },
+        "type": { "type": ["string", "null"] },
+        "state": { "type": ["string", "null"] },
+        "as": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/batch_alias" }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["op", "id", "state"],
+      "properties": {
+        "op": { "const": "state" },
+        "id": { "type": "string" },
+        "state": { "type": "string" },
+        "base_revision": { "$ref": "#/$defs/base_revision" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["op", "id", "section", "content"],
+      "properties": {
+        "op": { "enum": ["section_set", "section_append"] },
+        "id": { "type": "string" },
+        "section": { "type": "string" },
+        "content": { "type": "string" },
+        "base_revision": { "$ref": "#/$defs/base_revision" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["op", "id", "section"],
+      "properties": {
+        "op": { "const": "section_remove" },
+        "id": { "type": "string" },
+        "section": { "type": "string" },
+        "base_revision": { "$ref": "#/$defs/base_revision" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["op", "id", "key", "value"],
+      "properties": {
+        "op": { "const": "field_set" },
+        "id": { "type": "string" },
+        "key": { "type": "string" },
+        "value": { "description": "Any JSON value that meets the stored JSON value rules in `molds docs concepts`: each number keeps its value when read, arrays and objects nest at most 64 levels, and no string or key contains NUL. The schema cannot express these; a violating value is refused as invalid." },
+        "base_revision": { "$ref": "#/$defs/base_revision" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["op", "id", "key"],
+      "properties": {
+        "op": { "const": "field_unset" },
+        "id": { "type": "string" },
+        "key": { "type": "string" },
+        "base_revision": { "$ref": "#/$defs/base_revision" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["op", "id", "title"],
+      "properties": {
+        "op": { "const": "title_set" },
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "base_revision": { "$ref": "#/$defs/base_revision" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["op", "from", "edge_type", "to"],
+      "properties": {
+        "op": { "enum": ["edge_add", "edge_remove"] },
+        "from": { "type": "string" },
+        "edge_type": { "type": "string" },
+        "to": { "type": "string" },
+        "base_revision": { "$ref": "#/$defs/base_revision" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["op", "id"],
+      "properties": {
+        "op": { "const": "delete" },
+        "id": { "type": "string" },
+        "base_revision": { "$ref": "#/$defs/base_revision" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["op", "event_type", "payload"],
+      "properties": {
+        "op": { "const": "emit" },
+        "event_type": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^ext\\.[A-Za-z0-9._-]+$"
+        },
+        "payload": { "description": "Any JSON value that meets the stored JSON value rules in `molds docs concepts`: each number keeps its value when read, arrays and objects nest at most 64 levels, and no string or key contains NUL. The schema cannot express these; a violating value is refused as invalid." }
+      },
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "base_revision": {
+      "description": "Required for an operation on a pre-existing mold, except section_append and edges; rejected for a mold created earlier in the same batch. Written as plain digits: a fraction or exponent is refused even when the value is whole.",
+      "type": ["integer", "null"],
+      "minimum": 1,
+      "maximum": 9223372036854775807
+    },
+    "batch_alias": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    }
+  }
+}

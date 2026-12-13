@@ -1,0 +1,27 @@
+{
+  "description": "Archiving a project refuses its writes with project_archived; unarchiving accepts them again.",
+  "steps": [
+    {
+      "name": "create the project",
+      "run": ["molds", "projects", "create", "demo", "--json"]
+    },
+    {
+      "name": "archive it",
+      "run": ["molds", "projects", "archive", "demo", "--json"]
+    },
+    {
+      "name": "a write to the archived project is refused",
+      "run": ["molds", "--project", "demo", "create", "Refused", "--json"],
+      "expect": {"exit": 33, "json": {"/error": "project_archived"}}
+    },
+    {
+      "name": "unarchive it",
+      "run": ["molds", "projects", "unarchive", "demo", "--json"]
+    },
+    {
+      "name": "the same write is accepted",
+      "run": ["molds", "--project", "demo", "create", "Accepted", "--json"],
+      "expect": {"json": {"/result/id": "demo-1"}}
+    }
+  ]
+}

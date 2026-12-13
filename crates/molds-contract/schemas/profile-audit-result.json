@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://molds.dev/schema/profile-audit-result-v1.json",
+  "title": "molds profile audit result",
+  "type": "object",
+  "required": ["audit_version", "compliant", "violations"],
+  "properties": {
+    "audit_version": { "const": 1 },
+    "compliant": { "type": "boolean" },
+    "violations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["rule", "message"],
+        "properties": {
+          "rule": { "type": "string", "minLength": 1 },
+          "mold": { "type": "string" },
+          "message": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "compliant": { "const": true },
+        "violations": { "maxItems": 0 }
+      }
+    },
+    {
+      "properties": {
+        "compliant": { "const": false },
+        "violations": { "minItems": 1 }
+      }
+    }
+  ],
+  "additionalProperties": false
+}

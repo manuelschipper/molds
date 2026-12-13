@@ -1,0 +1,9 @@
+/target
+__pycache__/
+*.pyc
+.internal/
+/MARKETING.md
+/.molds/config
+/.claude/*
+!/.claude/skills/
+/homepage/dist/

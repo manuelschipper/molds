@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://molds.dev/schema/session-response-v1.json",
+  "title": "molds session response",
+  "type": "object",
+  "required": [
+    "id",
+    "exit_code",
+    "envelope",
+    "warnings",
+    "terminal"
+  ],
+  "properties": {
+    "id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "exit_code": {
+      "type": "integer"
+    },
+    "envelope": {
+      "oneOf": [
+        {
+          "$ref": "https://molds.dev/schema/result-v1.json"
+        },
+        {
+          "$ref": "https://molds.dev/schema/error-v1.json"
+        }
+      ]
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "$ref": "https://molds.dev/schema/warning-v1.json"
+      }
+    },
+    "terminal": {
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "description": "At most 16 MiB including LF. terminal=true ends the child; a write may have committed. A null id indicates a frame without a usable correlation id."
+}

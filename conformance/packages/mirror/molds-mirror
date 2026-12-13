@@ -1,0 +1,449 @@
+#!/usr/bin/env python3
+"""Cursor-backed event projection built on public molds surfaces."""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import threading
+import urllib.parse
+from pathlib import Path
+
+PACKAGE = json.loads(Path(__file__).resolve().with_name("molds-package.json").read_text())
+VERSION = PACKAGE["version"]
+COMPATIBILITY = PACKAGE["compatibility"]
+SCHEMA = "ext_mirror"
+STATE = "mirrored"
+TRANSITION = ("open", STATE)
+
+
+class EventReset(RuntimeError):
+    def __init__(self, start_cursor):
+        super().__init__("event stream reset; projection rebuild required")
+        self.start_cursor = start_cursor
+
+
+def reset_start(stderr):
+    for line in reversed(stderr.splitlines()):
+        try:
+            error = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if error.get("error") == "reset_required":
+            return error.get("start_cursor")
+    return None
+
+
+def molds(arguments):
+    command = [os.environ.get("MOLDS_BIN", "molds"), *arguments, "--json"]
+    result = subprocess.run(command, text=True, capture_output=True)
+    if result.returncode:
+        start_cursor = reset_start(result.stderr)
+        if result.returncode == 24 and start_cursor:
+            raise EventReset(start_cursor)
+        raise RuntimeError(result.stderr.strip() or f"molds exited {result.returncode}")
+    return json.loads(result.stdout)["result"]
+
+
+def psql_connection():
+    """Split MOLDS_EXT_URL into a psql argument and a PGPASSWORD value.
+
+    A password on psql's argv is readable by any local process through
+    /proc/<pid>/cmdline, so it travels in the child environment instead.
+    """
+    url = os.environ.get("MOLDS_EXT_URL")
+    if not url:
+        raise RuntimeError("MOLDS_EXT_URL is required")
+    parts = urllib.parse.urlsplit(url)
+    if parts.password is None:
+        return url, None
+    userinfo, _, host = parts.netloc.rpartition("@")
+    user = userinfo.split(":", 1)[0]
+    stripped = parts._replace(netloc=f"{user}@{host}" if user else host)
+    return urllib.parse.urlunsplit(stripped), urllib.parse.unquote(parts.password)
+
+
+def psql(sql, tuples=False):
+    url, password = psql_connection()
+    command = ["psql", url, "-X", "-v", "ON_ERROR_STOP=1"]
+    if tuples:
+        command.extend(["-A", "-t"])
+    env = dict(os.environ, PGPASSWORD=password) if password else None
+    result = subprocess.run(command, input=sql, text=True, capture_output=True, env=env)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip())
+    return result.stdout.strip()
+
+
+def schema():
+    # The mirror manages the states of the project's default type.
+    return next(item for item in molds(["schema"])["types"] if item["is_default"])
+
+
+def selected_project():
+    project = os.environ.get("MOLDS_PROJECT")
+    if not project:
+        raise RuntimeError("MOLDS_PROJECT is required")
+    return project
+
+
+def installation_project():
+    if psql("select to_regclass('ext_mirror.installation') is not null;", True) != "t":
+        return None
+    return psql(
+        "select project from ext_mirror.installation where singleton;",
+        True,
+    ) or None
+
+
+def bind_installation():
+    project = selected_project()
+    bound = installation_project()
+    if bound and bound != project:
+        raise RuntimeError(f"mirror is bound to project {bound!r}, not {project!r}")
+    psql(
+        "insert into ext_mirror.installation(singleton,version,project) values "
+        f"(true,{sql_literal(VERSION)},{sql_literal(project)}) "
+        "on conflict(singleton) do update set version=excluded.version,"
+        "project=excluded.project;"
+    )
+    bound = installation_project()
+    if bound != project:
+        raise RuntimeError(f"mirror is bound to project {bound!r}, not {project!r}")
+
+
+def require_bound_project():
+    project = selected_project()
+    bound = installation_project()
+    if not bound:
+        raise RuntimeError(
+            "mirror is not installed or its installation row lost its project binding; "
+            "run `molds mirror install`"
+        )
+    if bound != project:
+        raise RuntimeError(f"mirror is bound to project {bound!r}, not {project!r}")
+
+
+def require_extension_schema():
+    if psql(f"select to_regnamespace('{SCHEMA}') is not null;", True) == "t":
+        return
+    bootstrap = Path(__file__).resolve().with_name("bootstrap.sql")
+    raise RuntimeError(
+        f"extension schema {SCHEMA} is missing; an administrator must run: "
+        f'psql "$MOLDS_ADMIN_URL" -X -v ON_ERROR_STOP=1 -f "{bootstrap}"'
+    )
+
+
+def load_seeds():
+    output = psql("select kind,name from ext_mirror.seeded order by kind,name;", True)
+    return {tuple(line.split("|", 1)) for line in output.splitlines() if line}
+
+
+def record_seed(kind, name):
+    psql(
+        "insert into ext_mirror.seeded(kind,name) values "
+        f"({sql_literal(kind)},{sql_literal(name)}) on conflict do nothing;"
+    )
+
+
+def install():
+    observed_schema = schema()
+    require_extension_schema()
+    migration = Path(__file__).resolve().with_name("migrations").joinpath("001.sql").read_text()
+    psql(migration)
+    bind_installation()
+    installation_id = psql(
+        "select installation_id from ext_mirror.installation where singleton;", True
+    )
+    seeds = load_seeds()
+    states = {item["name"] for item in observed_schema["states"]}
+    transitions = {(item["from"], item["to"]) for item in observed_schema["transitions"]}
+    if ("state", STATE) in seeds:
+        if STATE not in states:
+            molds(["states", "add", STATE])
+    else:
+        try:
+            result = molds([
+                "states", "add", STATE, "--idempotency-key",
+                f"mirror:{installation_id}:state:{STATE}",
+            ])
+        except RuntimeError:
+            if STATE not in states:
+                raise
+        else:
+            if result["changed"]:
+                record_seed("state", STATE)
+    # An allow rule only takes effect in a restricted project, so seeding it
+    # never restricts an open one.
+    transition_name = "->".join(TRANSITION)
+    if ("transition", transition_name) in seeds:
+        if TRANSITION not in transitions:
+            molds(["states", "allow", *TRANSITION])
+    else:
+        result = molds([
+            "states", "allow", *TRANSITION, "--idempotency-key",
+            f"mirror:{installation_id}:transition:{transition_name}",
+        ])
+        if result["changed"]:
+            record_seed("transition", transition_name)
+    definition = json.dumps({"from": TRANSITION[0], "to": TRANSITION[1]})
+    psql(
+        "insert into ext_mirror.vocabulary(kind,name,definition) values "
+        f"('state',{sql_literal(STATE)},'{json.dumps({'name': STATE})}'::jsonb),"
+        f"('transition',{sql_literal('->'.join(TRANSITION))},{sql_literal(definition)}::jsonb) "
+        "on conflict(kind,name) do update set definition=excluded.definition;"
+    )
+    print("mirror installed")
+
+
+def status(as_json):
+    try:
+        observed_schema = schema()
+    except RuntimeError:
+        observed_schema = None
+    # `molds schema` fails when molds refuses this database.
+    compatible = observed_schema is not None
+    present = psql("select to_regclass('ext_mirror.installation') is not null;", True) == "t"
+    bound = installation_project() if present else None
+    project_matches = bound == os.environ.get("MOLDS_PROJECT")
+    states = {item["name"] for item in observed_schema["states"]} if observed_schema else set()
+    transitions = (
+        {(item["from"], item["to"]) for item in observed_schema["transitions"]}
+        if observed_schema else set()
+    )
+    complete = STATE in states and TRANSITION in transitions
+    residue = [
+        {"kind": "database_schema", "name": SCHEMA, "present": present},
+        {
+            "kind": "project_binding",
+            "name": bound or os.environ.get("MOLDS_PROJECT") or "unknown",
+            "present": project_matches,
+        },
+        {"kind": "state", "name": STATE, "present": STATE in states},
+        {
+            "kind": "transition",
+            "name": "->".join(TRANSITION),
+            "present": TRANSITION in transitions,
+        },
+    ]
+    result = {
+        "health": "ok" if (
+            present
+            and project_matches
+            and complete
+            and compatible
+        ) else (
+            "degraded" if any(item["present"] for item in residue) else "not_installed"
+        ),
+        "version": VERSION,
+        "compatibility": {
+            **COMPATIBILITY,
+            "compatible": compatible,
+        },
+        "residue": residue,
+    }
+    print(json.dumps(result, separators=(",", ":")) if as_json else f"{result['health']}\t{VERSION}")
+
+
+def saved_cursor():
+    value = psql(
+        "select cursor from ext_mirror.cursor where singleton=true;", True
+    )
+    return value or None
+
+
+def next_page_with_reset_recovery():
+    cursor = saved_cursor()
+    try:
+        return molds(["events", "--since", cursor] if cursor else ["events", "--from-start"])
+    except EventReset as reset:
+        reset_projection(reset.start_cursor)
+        return molds(["events", "--since", reset.start_cursor])
+
+
+def event_statements(event):
+    cursor = event["cursor"]
+    source_type = event["event_type"]
+    source_mold = event.get("mold")
+    payload = json.dumps(event, separators=(",", ":"))
+    return [
+        "insert into ext_mirror.events(cursor,source_type,source_mold,source_event) values "
+        f"({sql_literal(cursor)},{sql_literal(source_type)},{sql_nullable(source_mold)},"
+        f"{sql_literal(payload)}::jsonb) on conflict(cursor) do nothing",
+        "insert into ext_mirror.cursor(singleton,cursor) values "
+        f"(true,{sql_literal(cursor)}) on conflict(singleton) do update set "
+        "cursor=excluded.cursor,updated_at=clock_timestamp()",
+    ]
+
+
+def apply_events(events):
+    statements = []
+    for event in events:
+        statements.append("begin")
+        statements.extend(event_statements(event))
+        if not event["event_type"].startswith("ext.mirror."):
+            public_payload = json.dumps({
+                "source_cursor": event["cursor"],
+                "source_type": event["event_type"],
+            })
+            statements.append(
+                "select * from api_v1.emit("
+                f"{sql_literal(os.environ['MOLDS_PROJECT'])},'ext.mirror.applied',"
+                f"{sql_literal(public_payload)}::jsonb,"
+                f"{sql_literal(os.environ.get('MOLDS_ACTOR', 'mirror'))},"
+                f"{sql_literal('mirror:' + event['cursor'])})"
+            )
+        statements.append("commit")
+    statements.append("")
+    psql(";\n".join(statements))
+
+
+def sync_once():
+    require_bound_project()
+    processed = 0
+    while True:
+        page = next_page_with_reset_recovery()
+        if page["events"]:
+            apply_events(page["events"])
+            processed += len(page["events"])
+        if not page["has_more"]:
+            break
+    print(json.dumps({"processed": processed, "cursor": saved_cursor()}))
+
+
+def reset_projection(start_cursor):
+    psql(
+        "begin; truncate ext_mirror.events; "
+        "insert into ext_mirror.cursor(singleton,cursor) values "
+        f"(true,{sql_literal(start_cursor)}) on conflict(singleton) do update set "
+        "cursor=excluded.cursor,updated_at=clock_timestamp(); commit;"
+    )
+
+
+def watch():
+    require_bound_project()
+    cursor = saved_cursor()
+    arguments = [os.environ.get("MOLDS_BIN", "molds"), "events", "--follow", "--json"]
+    if cursor:
+        arguments.extend(["--since", cursor])
+    else:
+        arguments.append("--from-start")
+    process = subprocess.Popen(
+        arguments, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    assert process.stdout is not None
+    assert process.stderr is not None
+    stderr_lines = []
+
+    def drain_stderr():
+        stderr_lines.extend(process.stderr)
+
+    stderr_reader = threading.Thread(target=drain_stderr)
+    stderr_reader.start()
+    try:
+        for line in process.stdout:
+            envelope = json.loads(line)
+            events = envelope["result"].get("events", [])
+            if events:
+                apply_events(events)
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        process.wait()
+        stderr_reader.join()
+    stderr = "".join(stderr_lines)
+    if process.returncode:
+        start_cursor = reset_start(stderr)
+        if process.returncode == 24 and start_cursor:
+            reset_projection(start_cursor)
+            raise RuntimeError(
+                "event stream reset rebuilt the projection; restart watch mode"
+            )
+        raise RuntimeError(stderr.strip() or f"molds events exited {process.returncode}")
+
+
+def uninstall():
+    require_bound_project()
+    current = schema()
+    seeds = load_seeds()
+    transitions = {(item["from"], item["to"]) for item in current["transitions"]}
+    transition_name = "->".join(TRANSITION)
+    retained_vocabulary = []
+    if ("transition", transition_name) in seeds and TRANSITION in transitions:
+        molds(["states", "deny", *TRANSITION])
+    elif TRANSITION in transitions:
+        retained_vocabulary.append(transition_name)
+    references = int(psql(
+        "select count(*) from api_v1.molds where project="
+        + sql_literal(selected_project())
+        + " and state="
+        + sql_literal(STATE)
+        + ";",
+        True,
+    ))
+    remaining_transitions = {
+        (item["from"], item["to"]) for item in schema()["transitions"]
+    }
+    modified = any(STATE in pair for pair in remaining_transitions)
+    owned = ("state", STATE) in seeds
+    retained = not owned or references > 0 or modified
+    if owned and state_present() and not retained:
+        molds(["states", "remove", STATE])
+    elif retained:
+        retained_vocabulary.append(STATE)
+    psql(
+        "begin; drop schema if exists ext_mirror cascade; commit;"
+    )
+    print(
+        json.dumps(
+            {
+                "removed": SCHEMA,
+                "retained_vocabulary": retained_vocabulary,
+            }
+        )
+    )
+
+
+def state_present():
+    return any(item["name"] == STATE for item in schema()["states"])
+
+
+def sql_literal(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def sql_nullable(value):
+    return "null" if value is None else sql_literal(value)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="molds-mirror")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("install")
+    commands.add_parser("upgrade")
+    status_parser = commands.add_parser("status")
+    status_parser.add_argument("--json", action="store_true")
+    commands.add_parser("sync")
+    commands.add_parser("watch")
+    commands.add_parser("uninstall")
+    arguments = parser.parse_args()
+    try:
+        if arguments.command in ("install", "upgrade"):
+            install()
+        elif arguments.command == "status":
+            status(arguments.json)
+        elif arguments.command == "sync":
+            sync_once()
+        elif arguments.command == "watch":
+            watch()
+        else:
+            uninstall()
+    except (KeyError, RuntimeError, OSError, ValueError) as error:
+        print(f"molds-mirror: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://molds.dev/schema/error-v1.json",
+  "title": "molds JSON error",
+  "type": "object",
+  "required": ["schema_version", "error", "exit_code", "message"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "error": {
+      "enum": [
+        "environment",
+        "invalid",
+        "policy_veto",
+        "budget_exceeded",
+        "cas_conflict",
+        "lease_held",
+        "lease_stale",
+        "key_mismatch",
+        "reset_required",
+        "not_found",
+        "profile_unavailable",
+        "projection_too_large",
+        "project_archived"
+      ]
+    },
+    "exit_code": { "enum": [1, 2, 10, 11, 20, 21, 22, 23, 24, 30, 31, 32, 33] },
+    "message": { "type": "string" },
+    "operation_index": { "type": "integer", "minimum": 0 },
+    "start_cursor": { "$ref": "https://molds.dev/schema/event-v1.json#/$defs/event_cursor" },
+    "current_revision": { "type": "integer", "minimum": 1 },
+    "mold": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{0,15}-[1-9][0-9]*$"
+    },
+    "holder": { "type": "string" },
+    "deadline": { "type": "string" },
+    "note": {
+      "type": "string",
+      "description": "The lease holder's --note; absent when it gave none."
+    },
+    "changed": {
+      "type": "object",
+      "required": ["title", "state", "fields", "sections", "edges"],
+      "properties": {
+        "title": { "type": "boolean" },
+        "state": { "type": "boolean" },
+        "fields": { "type": "array", "items": { "type": "string" } },
+        "sections": { "type": "array", "items": { "type": "string" } },
+        "edges": {
+          "description": "Edge types whose outgoing edges from the mold were added or removed.",
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "target_changed": {
+      "type": "boolean",
+      "description": "Whether changed overlaps this request's guarded writes to the mold (title, state, fields, sections, or edge types written by operations carrying a base revision; the whole document for apply and delete). An operation without a base revision, such as an unguarded section append, is not counted. This reflects only write overlap, not what the caller read: false means retrying at current_revision will not overwrite the concurrent edit, so rebase only if your decision still holds given changed."
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "error": { "const": "environment" },
+        "exit_code": { "const": 1 }
+      }
+    },
+    {
+      "properties": {
+        "error": { "const": "invalid" },
+        "exit_code": { "const": 2 }
+      }
+    },
+    {
+      "properties": {
+        "error": { "const": "policy_veto" },
+        "exit_code": { "const": 10 }
+      }
+    },
+    {
+      "properties": {
+        "error": { "const": "budget_exceeded" },
+        "exit_code": { "const": 11 }
+      }
+    },
+    {
+      "required": ["current_revision"],
+      "properties": {
+        "error": { "const": "cas_conflict" },
+        "exit_code": { "const": 20 }
+      }
+    },
+    {
+      "required": ["holder", "deadline"],
+      "properties": {
+        "error": { "const": "lease_held" },
+        "exit_code": { "const": 21 }
+      }
+    },
+    {
+      "properties": {
+        "error": { "const": "lease_stale" },
+        "exit_code": { "const": 22 }
+      }
+    },
+    {
+      "properties": {
+        "error": { "const": "key_mismatch" },
+        "exit_code": { "const": 23 }
+      }
+    },
+    {
+      "required": ["start_cursor"],
+      "properties": {
+        "error": { "const": "reset_required" },
+        "exit_code": { "const": 24 }
+      }
+    },
+    {
+      "properties": {
+        "error": { "const": "not_found" },
+        "exit_code": { "const": 30 }
+      }
+    },
+    {
+      "properties": {
+        "error": { "const": "profile_unavailable" },
+        "exit_code": { "const": 31 }
+      }
+    },
+    {
+      "required": ["mold"],
+      "properties": {
+        "error": { "const": "projection_too_large" },
+        "exit_code": { "const": 32 }
+      }
+    },
+    {
+      "properties": {
+        "error": { "const": "project_archived" },
+        "exit_code": { "const": 33 }
+      }
+    }
+  ],
+  "dependentSchemas": {
+    "start_cursor": {
+      "properties": {
+        "error": { "const": "reset_required" }
+      }
+    },
+    "current_revision": {
+      "properties": {
+        "error": { "const": "cas_conflict" }
+      }
+    },
+    "changed": {
+      "required": ["current_revision", "target_changed"],
+      "properties": {
+        "error": { "const": "cas_conflict" }
+      }
+    },
+    "target_changed": {
+      "required": ["changed"]
+    },
+    "mold": {
+      "properties": {
+        "error": { "const": "projection_too_large" }
+      }
+    },
+    "holder": {
+      "properties": {
+        "error": { "const": "lease_held" }
+      }
+    },
+    "deadline": {
+      "properties": {
+        "error": { "const": "lease_held" }
+      }
+    },
+    "note": {
+      "properties": {
+        "error": { "const": "lease_held" }
+      }
+    }
+  },
+  "additionalProperties": false
+}

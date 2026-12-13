@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://molds.dev/schema/warning-v1.json",
+  "title": "molds JSON warning",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "warning",
+    "hook",
+    "write_committed",
+    "failure_event_recorded"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "warning": { "const": "post_write_hook_failed" },
+    "hook": { "type": "string" },
+    "write_committed": { "const": true },
+    "failure_event_recorded": { "type": "boolean" }
+  },
+  "additionalProperties": false
+}

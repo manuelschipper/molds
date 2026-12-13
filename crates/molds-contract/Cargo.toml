@@ -1,0 +1,21 @@
+[package]
+name = "molds-contract"
+description = "Wire contracts and document model for molds."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+# float_roundtrip: the stored-number rule needs exact decimal-to-float parsing.
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
+semver = "1"
+sha2 = "0.10"
+thiserror = "2"
+
+[dev-dependencies]
+jsonschema = { version = "0.48.5", default-features = false }
+proptest = "1"

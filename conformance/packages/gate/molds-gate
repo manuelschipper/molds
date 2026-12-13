@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Project-wide compliance auditor for the Result-gate profile."""
+
+import json
+import os
+import subprocess
+import sys
+
+
+def sql_literal(value):
+    return "'" + value.replace("'", "''") + "'"
+
+
+def molds_sql(query):
+    result = subprocess.run(
+        [os.environ.get("MOLDS_BIN", "molds"), "sql", query, "--json"],
+        text=True,
+        capture_output=True,
+    )
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or f"molds exited {result.returncode}")
+    return json.loads(result.stdout)["result"]["rows"]
+
+
+def audit():
+    envelope = json.load(sys.stdin)
+    project = sql_literal(envelope["project"])
+    rows = []
+    after = 0
+    while True:
+        page = molds_sql(
+            "select id,seq from api_v1.molds "
+            f"where project={project} and seq>{after} and state='closed' and not exists ("
+            "select 1 from jsonb_array_elements(sections) section "
+            "where section->>0='Result' and btrim(section->>1)<>'') "
+            "order by seq limit 100"
+        )
+        if not page:
+            break
+        rows.extend(page)
+        after = int(page[-1]["seq"])
+    violations = [
+        {
+            "rule": "gate.closed_result",
+            "mold": row["id"],
+            "message": "closed molds require a nonempty Result section",
+        }
+        for row in rows
+    ]
+    print(
+        json.dumps(
+            {
+                "audit_version": 1,
+                "compliant": not violations,
+                "violations": violations,
+            },
+            separators=(",", ":"),
+        )
+    )
+
+
+def main():
+    if sys.argv[1:] != ["audit"]:
+        raise ValueError("usage: molds-gate audit")
+    audit()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError, json.JSONDecodeError) as error:
+        print(f"molds-gate: {error}", file=sys.stderr)
+        raise SystemExit(1)

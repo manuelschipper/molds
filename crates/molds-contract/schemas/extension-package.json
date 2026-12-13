@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://molds.dev/schema/extension-package-v1.json",
+  "title": "molds extension package manifest",
+  "type": "object",
+  "required": ["name", "version", "compatibility"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "maxLength": 100,
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[A-Za-z0-9.+_-]+$"
+    },
+    "compatibility": {
+      "type": "object",
+      "required": ["core"],
+      "properties": {
+        "core": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "profile": { "$ref": "#/$defs/profile" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "argv": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string" }
+    },
+    "type": {
+      "description": "One kind of mold with its own transition mode, states, transitions, and edge rules. Exactly one type is the default, and each type has exactly one default state, which must be initial. Edge rules name declared target types; a restricted type enforces them.",
+      "type": "object",
+      "required": ["name", "is_default", "transition_mode", "states"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "is_default": { "type": "boolean" },
+        "transition_mode": { "enum": ["open", "restricted"] },
+        "states": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/state" } },
+        "transitions": { "type": "array", "items": { "$ref": "#/$defs/transition" } },
+        "edge_rules": { "type": "array", "items": { "$ref": "#/$defs/edge_rule" } }
+      },
+      "additionalProperties": false
+    },
+    "state": {
+      "description": "The default state must be initial.",
+      "type": "object",
+      "required": ["name", "is_default", "is_initial"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "is_default": { "type": "boolean" },
+        "is_initial": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "transition": {
+      "type": "object",
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "to": { "type": "string", "minLength": 1, "maxLength": 200 }
+      },
+      "additionalProperties": false
+    },
+    "edge_rule": {
+      "type": "object",
+      "required": ["edge_type", "target_type"],
+      "properties": {
+        "edge_type": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "target_type": { "type": "string", "minLength": 1, "maxLength": 200 }
+      },
+      "additionalProperties": false
+    },
+    "hook_scope": {
+      "description": "Lock scope for a pre-write hook: mold inspects only molds changed by the write, while project (the default) sees a frozen project under an exclusive project lock.",
+      "enum": ["mold", "project"]
+    },
+    "hook_filter": {
+      "description": "Optional match filter selecting which writes run a hook. At least one operation of the write must match every populated field (to_states matches create and state operations).",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "ops": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "create",
+              "state",
+              "section_set",
+              "section_append",
+              "section_remove",
+              "field_set",
+              "field_unset",
+              "title_set",
+              "edge_add",
+              "edge_remove",
+              "delete",
+              "types",
+              "states"
+            ]
+          }
+        },
+        "types": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+        },
+        "to_states": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+        }
+      },
+      "additionalProperties": false
+    },
+    "pre_write_hook": {
+      "type": "object",
+      "required": ["name", "command"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "command": { "$ref": "#/$defs/argv" },
+        "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 31536000 },
+        "scope": { "$ref": "#/$defs/hook_scope" },
+        "match": { "$ref": "#/$defs/hook_filter" }
+      },
+      "additionalProperties": false
+    },
+    "post_write_hook": {
+      "type": "object",
+      "required": ["name", "command"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "command": { "$ref": "#/$defs/argv" },
+        "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 31536000 },
+        "match": { "$ref": "#/$defs/hook_filter" }
+      },
+      "additionalProperties": false
+    },
+    "hooks": {
+      "type": "object",
+      "properties": {
+        "pre_write_budget_seconds": { "type": "integer", "minimum": 1, "maximum": 31536000 },
+        "post_write_budget_seconds": { "type": "integer", "minimum": 1, "maximum": 31536000 },
+        "pre_write": { "type": "array", "items": { "$ref": "#/$defs/pre_write_hook" } },
+        "post_write": { "type": "array", "items": { "$ref": "#/$defs/post_write_hook" } }
+      },
+      "additionalProperties": false
+    },
+    "audit": {
+      "description": "Optional. Without an audit command, activation checks only that every mold is of a declared type and in one of its declared states and that every edge a restricted type's mold starts matches one of its edge rules, and its result reports audited false.",
+      "type": "object",
+      "required": ["command"],
+      "properties": {
+        "command": { "$ref": "#/$defs/argv" },
+        "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 31536000 },
+        "output_limit_bytes": { "type": "integer", "minimum": 1, "maximum": 67108864 }
+      },
+      "additionalProperties": false
+    },
+    "renames": {
+      "description": "Optional. Renames from from_version, another version of this profile: old type names to new declared ones, and per declared type old state names to its declared states. Activating this version on a project whose active profile is that version moves every mold to its new names before the audit; all renames apply at once, so names may swap.",
+      "type": "object",
+      "required": ["from_version"],
+      "properties": {
+        "from_version": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[A-Za-z0-9.+_-]+$" },
+        "types": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 200 }
+        },
+        "states": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 200 }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "profile": {
+      "type": "object",
+      "required": ["types"],
+      "properties": {
+        "config_schema": { "type": "string", "minLength": 1 },
+        "default_config": { "type": "object" },
+        "types": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/type" } },
+        "renames": { "$ref": "#/$defs/renames" },
+        "audit": { "$ref": "#/$defs/audit" },
+        "hooks": { "$ref": "#/$defs/hooks" },
+        "commands": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+          "additionalProperties": { "$ref": "#/$defs/argv" }
+        },
+        "docs": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

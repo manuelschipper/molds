@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://molds.dev/schema/batch-result-v1.json",
+  "title": "molds batch result",
+  "type": "object",
+  "required": ["aliases", "writes", "results", "reused"],
+  "properties": {
+    "aliases": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "writes": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/write_result" }
+    },
+    "results": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/operation_result" }
+    },
+    "reused": { "type": "boolean" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "operation_result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["id", "revision", "changed"],
+          "properties": {
+            "id": { "type": "string" },
+            "revision": { "type": "integer", "minimum": 1 },
+            "changed": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["from", "to", "changed"],
+          "properties": {
+            "from": { "type": "string" },
+            "to": { "type": "string" },
+            "changed": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["event_type", "seq"],
+          "properties": {
+            "event_type": { "type": "string", "pattern": "^ext\\.[A-Za-z0-9._-]+$" },
+            "seq": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "write_result": {
+      "type": "object",
+      "required": ["revision", "changed"],
+      "properties": {
+        "revision": { "type": "integer", "minimum": 1 },
+        "changed": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

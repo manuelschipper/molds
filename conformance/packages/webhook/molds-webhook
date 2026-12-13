@@ -1,0 +1,391 @@
+#!/usr/bin/env python3
+"""Resumable HTTP event delivery built on the public event stream."""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+
+PACKAGE_ROOT = Path(__file__).resolve().parent
+PACKAGE = json.loads((PACKAGE_ROOT / "molds-package.json").read_text())
+VERSION = PACKAGE["version"]
+COMPATIBILITY = PACKAGE["compatibility"]
+SCHEMA = "ext_webhook"
+
+
+class ResetRequired(RuntimeError):
+    def __init__(self, start_cursor):
+        super().__init__("event epoch changed; run `molds webhook accept-reset`")
+        self.start_cursor = start_cursor
+
+
+def reset_start(stderr):
+    for line in reversed(stderr.splitlines()):
+        try:
+            error = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if error.get("error") == "reset_required":
+            return error.get("start_cursor")
+    return None
+
+
+class RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None
+
+
+def molds(arguments):
+    result = subprocess.run(
+        [os.environ.get("MOLDS_BIN", "molds"), *arguments, "--json"],
+        text=True,
+        capture_output=True,
+    )
+    if result.returncode:
+        start_cursor = reset_start(result.stderr)
+        if result.returncode == 24 and start_cursor:
+            raise ResetRequired(start_cursor)
+        raise RuntimeError(result.stderr.strip() or f"molds exited {result.returncode}")
+    return json.loads(result.stdout)["result"]
+
+
+def psql_connection():
+    """Split MOLDS_EXT_URL into a psql argument and a PGPASSWORD value.
+
+    A password on psql's argv is readable by any local process through
+    /proc/<pid>/cmdline, so it travels in the child environment instead.
+    """
+    url = os.environ.get("MOLDS_EXT_URL")
+    if not url:
+        raise RuntimeError("MOLDS_EXT_URL is required")
+    parts = urllib.parse.urlsplit(url)
+    if parts.password is None:
+        return url, None
+    userinfo, _, host = parts.netloc.rpartition("@")
+    user = userinfo.split(":", 1)[0]
+    stripped = parts._replace(netloc=f"{user}@{host}" if user else host)
+    return urllib.parse.urlunsplit(stripped), urllib.parse.unquote(parts.password)
+
+
+def psql(statement, tuples=False):
+    url, password = psql_connection()
+    command = ["psql", url, "-X", "-v", "ON_ERROR_STOP=1"]
+    if tuples:
+        command.extend(["-A", "-t"])
+    env = dict(os.environ, PGPASSWORD=password) if password else None
+    result = subprocess.run(command, input=statement, text=True, capture_output=True, env=env)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip())
+    return result.stdout.strip()
+
+
+def sql_literal(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def schema():
+    return molds(["schema"])
+
+
+def selected_project():
+    project = os.environ.get("MOLDS_PROJECT")
+    if not project:
+        raise RuntimeError("MOLDS_PROJECT is required")
+    return project
+
+
+def installation_project():
+    if psql("select to_regclass('ext_webhook.installation') is not null;", True) != "t":
+        return None
+    return psql(
+        "select project from ext_webhook.installation where singleton;",
+        True,
+    ) or None
+
+
+def bind_installation():
+    project = selected_project()
+    bound = installation_project()
+    if bound and bound != project:
+        raise RuntimeError(f"webhook is bound to project {bound!r}, not {project!r}")
+    psql(
+        "insert into ext_webhook.installation(singleton,version,project) values "
+        f"(true,{sql_literal(VERSION)},{sql_literal(project)}) "
+        "on conflict(singleton) do update set version=excluded.version,"
+        "project=excluded.project;"
+    )
+    bound = installation_project()
+    if bound != project:
+        raise RuntimeError(f"webhook is bound to project {bound!r}, not {project!r}")
+
+
+def require_bound_project():
+    project = selected_project()
+    bound = installation_project()
+    if not bound:
+        raise RuntimeError(
+            "webhook is not installed or its installation row lost its project binding; "
+            "run `molds webhook install`"
+        )
+    if bound != project:
+        raise RuntimeError(f"webhook is bound to project {bound!r}, not {project!r}")
+
+
+def schema_present():
+    return psql(f"select to_regnamespace('{SCHEMA}') is not null;", True) == "t"
+
+
+def table_present(name):
+    return psql(
+        f"select to_regclass('{SCHEMA}.{name}') is not null;", True
+    ) == "t"
+
+
+def require_schema():
+    if schema_present():
+        return
+    raise RuntimeError(
+        f"extension schema {SCHEMA} is missing; an administrator must run: "
+        f'psql "$MOLDS_ADMIN_URL" -X -v ON_ERROR_STOP=1 -f "{PACKAGE_ROOT / "bootstrap.sql"}"'
+    )
+
+
+def install():
+    # `molds schema` fails when molds refuses this database.
+    schema()
+    require_schema()
+    psql((PACKAGE_ROOT / "migrations/001.sql").read_text())
+    bind_installation()
+    print("webhook installed")
+
+
+def pending_reset():
+    if not table_present("pending_reset"):
+        return None
+    value = psql(
+        "select start_cursor || '|' || resume_cursor "
+        "from ext_webhook.pending_reset where singleton;",
+        True,
+    )
+    return value.split("|", 1) if value else None
+
+
+def status(as_json):
+    # `molds schema` fails when molds refuses this database.
+    schema()
+    namespace_present = schema_present()
+    installed = table_present("installation")
+    bound = installation_project() if installed else None
+    project_matches = bound == os.environ.get("MOLDS_PROJECT")
+    pending = pending_reset()
+    health = "ok" if installed and project_matches and not pending else (
+        "degraded" if namespace_present else "not_installed"
+    )
+    result = {
+        "health": health,
+        "version": VERSION,
+        "compatibility": {**COMPATIBILITY, "compatible": True},
+        "residue": [
+            {
+                "kind": "database_schema",
+                "name": SCHEMA,
+                "present": namespace_present,
+            },
+            {
+                "kind": "installation",
+                "name": f"{SCHEMA}.installation",
+                "present": installed,
+            },
+            {
+                "kind": "project_binding",
+                "name": bound or os.environ.get("MOLDS_PROJECT") or "unknown",
+                "present": project_matches,
+            },
+        ],
+    }
+    print(json.dumps(result, separators=(",", ":")) if as_json else f"{health}\t{VERSION}")
+
+
+def endpoint():
+    value = os.environ.get("MOLDS_WEBHOOK_URL", "")
+    parsed = urllib.parse.urlparse(value)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise RuntimeError("MOLDS_WEBHOOK_URL must be an http(s) URL")
+    return value
+
+
+def saved_cursor():
+    return psql("select cursor from ext_webhook.cursor where singleton;", True) or None
+
+
+def delivered(cursor):
+    return (
+        psql(
+            "select exists(select 1 from ext_webhook.deliveries where cursor="
+            + sql_literal(cursor)
+            + ");",
+            True,
+        )
+        == "t"
+    )
+
+
+def deliver(event, url):
+    body = json.dumps(event, separators=(",", ":"), sort_keys=True).encode()
+    request = urllib.request.Request(
+        url,
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Idempotency-Key": event["cursor"],
+            "User-Agent": f"molds-webhook/{VERSION}",
+        },
+    )
+    try:
+        opener = urllib.request.build_opener(RefuseRedirects)
+        with opener.open(request, timeout=10) as response:
+            code = response.status
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(f"webhook returned HTTP {error.code}") from error
+    if not 200 <= code < 300:
+        raise RuntimeError(f"webhook returned HTTP {code}")
+    return code
+
+
+def commit_delivery(event, response_code):
+    payload = json.dumps(event, separators=(",", ":"), sort_keys=True)
+    cursor = event["cursor"]
+    psql(
+        "begin; "
+        "insert into ext_webhook.deliveries(cursor,source_event,response_code) values ("
+        f"{sql_literal(cursor)},{sql_literal(payload)}::jsonb,{response_code}) "
+        "on conflict(cursor) do nothing; "
+        "insert into ext_webhook.cursor(singleton,cursor) values "
+        f"(true,{sql_literal(cursor)}) on conflict(singleton) do update set "
+        "cursor=excluded.cursor,updated_at=clock_timestamp(); commit;"
+    )
+
+
+def save_cursor(cursor):
+    psql(
+        "insert into ext_webhook.cursor(singleton,cursor) values "
+        f"(true,{sql_literal(cursor)}) on conflict(singleton) do update set "
+        "cursor=excluded.cursor,updated_at=clock_timestamp();"
+    )
+
+
+def record_reset(start_cursor, resume_cursor):
+    psql(
+        "insert into ext_webhook.pending_reset(singleton,start_cursor,resume_cursor) values "
+        f"(true,{sql_literal(start_cursor)},{sql_literal(resume_cursor)}) "
+        "on conflict(singleton) do update set start_cursor=excluded.start_cursor,"
+        "resume_cursor=excluded.resume_cursor,detected_at=clock_timestamp();"
+    )
+
+
+def sync_once():
+    require_schema()
+    require_bound_project()
+    if pending_reset():
+        raise ResetRequired("event epoch changed; run `molds webhook accept-reset`")
+    url = endpoint()
+    processed = 0
+    while True:
+        cursor = saved_cursor()
+        try:
+            result = molds(
+                ["events", "--since", cursor] if cursor else ["events", "--from-start"]
+            )
+        except ResetRequired as reset:
+            record_reset(reset.start_cursor, molds(["events"])["resume_cursor"])
+            raise
+        for event in result["events"]:
+            if delivered(event["cursor"]):
+                save_cursor(event["cursor"])
+                continue
+            commit_delivery(event, deliver(event, url))
+            processed += 1
+        if not result["has_more"]:
+            save_cursor(result["resume_cursor"])
+            break
+    print(json.dumps({"delivered": processed, "cursor": saved_cursor()}))
+
+
+def accept_reset():
+    require_bound_project()
+    pending = pending_reset()
+    if not pending:
+        raise RuntimeError("no event reset is pending")
+    _, resume_cursor = pending
+    psql(
+        "begin; insert into ext_webhook.cursor(singleton,cursor) values "
+        f"(true,{sql_literal(resume_cursor)}) on conflict(singleton) do update set "
+        "cursor=excluded.cursor,updated_at=clock_timestamp(); "
+        "delete from ext_webhook.pending_reset; commit;"
+    )
+    print(json.dumps({"accepted": True, "cursor": resume_cursor}))
+
+
+def watch(interval):
+    while True:
+        sync_once()
+        time.sleep(interval)
+
+
+def uninstall():
+    require_bound_project()
+    psql(
+        "begin; drop schema if exists ext_webhook cascade; commit;"
+    )
+    print(json.dumps({"removed": SCHEMA}))
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="molds-webhook")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("install")
+    commands.add_parser("upgrade")
+    status_parser = commands.add_parser("status")
+    status_parser.add_argument("--json", action="store_true")
+    commands.add_parser("sync")
+    watch_parser = commands.add_parser("watch")
+    watch_parser.add_argument("--interval", type=float, default=5)
+    commands.add_parser("accept-reset")
+    commands.add_parser("uninstall")
+    arguments = parser.parse_args()
+    if arguments.command in ("install", "upgrade"):
+        install()
+    elif arguments.command == "status":
+        status(arguments.json)
+    elif arguments.command == "sync":
+        sync_once()
+    elif arguments.command == "watch":
+        if arguments.interval <= 0:
+            raise ValueError("--interval must be positive")
+        watch(arguments.interval)
+    elif arguments.command == "accept-reset":
+        accept_reset()
+    else:
+        uninstall()
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except ResetRequired as error:
+        print(f"molds-webhook: {error}", file=sys.stderr)
+        raise SystemExit(75)
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+    except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as error:
+        print(f"molds-webhook: {error}", file=sys.stderr)
+        raise SystemExit(1)

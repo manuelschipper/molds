@@ -1,0 +1,511 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://molds.dev/schema/hook-envelope-v1.json",
+  "title": "molds hook envelope",
+  "type": "object",
+  "required": [
+    "envelope_version",
+    "phase",
+    "project",
+    "operations",
+    "actor",
+    "proposed_states",
+    "aliases",
+    "new_revisions"
+  ],
+  "properties": {
+    "envelope_version": { "const": 1 },
+    "phase": { "enum": ["pre_write", "post_write"] },
+    "project": { "$ref": "#/$defs/project_name" },
+    "operations": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/operation" }
+    },
+    "actor": { "type": "string" },
+    "proposed_states": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/proposed_state" }
+    },
+    "aliases": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "new_revisions": {
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 1 }
+    }
+  },
+  "$defs": {
+    "project_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{0,15}$"
+    },
+    "operation": {
+      "type": "object",
+      "required": ["op", "id", "base_revision", "payload"],
+      "properties": {
+        "op": {
+          "enum": [
+            "create",
+            "state",
+            "section_set",
+            "section_append",
+            "section_remove",
+            "field_set",
+            "field_unset",
+            "title_set",
+            "edge_add",
+            "edge_remove",
+            "delete",
+            "types",
+            "states"
+          ]
+        },
+        "id": { "type": ["string", "null"] },
+        "base_revision": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "payload": { "$ref": "#/$defs/payload" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "op": { "const": "create" } } },
+          "then": {
+            "properties": {
+              "id": { "type": "string" },
+              "base_revision": { "type": "null" },
+              "payload": { "$ref": "#/$defs/bounded_create" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "op": { "const": "state" } } },
+          "then": {
+            "properties": {
+              "id": { "type": "string" },
+              "payload": { "$ref": "#/$defs/bounded_state" }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": { "enum": ["section_set", "section_append"] }
+            }
+          },
+          "then": {
+            "properties": {
+              "id": { "type": "string" },
+              "payload": { "$ref": "#/$defs/bounded_section_write" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "op": { "const": "section_remove" } } },
+          "then": {
+            "properties": {
+              "id": { "type": "string" },
+              "payload": { "$ref": "#/$defs/bounded_section_remove" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "op": { "const": "field_set" } } },
+          "then": {
+            "properties": {
+              "id": { "type": "string" },
+              "payload": { "$ref": "#/$defs/bounded_field_set" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "op": { "const": "field_unset" } } },
+          "then": {
+            "properties": {
+              "id": { "type": "string" },
+              "payload": { "$ref": "#/$defs/bounded_field_unset" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "op": { "const": "title_set" } } },
+          "then": {
+            "properties": {
+              "id": { "type": "string" },
+              "payload": { "$ref": "#/$defs/bounded_title_set" }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": { "enum": ["edge_add", "edge_remove"] }
+            }
+          },
+          "then": {
+            "properties": {
+              "id": { "type": "string" },
+              "payload": { "$ref": "#/$defs/bounded_edge" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "op": { "const": "delete" } } },
+          "then": {
+            "properties": {
+              "id": { "type": "string" },
+              "payload": { "$ref": "#/$defs/bounded_delete" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "op": { "const": "types" } } },
+          "then": {
+            "properties": {
+              "id": { "type": "null" },
+              "base_revision": { "type": "null" },
+              "payload": { "$ref": "#/$defs/bounded_types" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "op": { "const": "states" } } },
+          "then": {
+            "properties": {
+              "id": { "type": "null" },
+              "base_revision": { "type": "null" },
+              "payload": { "$ref": "#/$defs/bounded_states" }
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "payload": {
+      "type": "object",
+      "required": ["value", "truncated", "original_bytes"],
+      "properties": {
+        "value": true,
+        "truncated": { "type": "boolean" },
+        "original_bytes": { "type": "integer", "minimum": 0 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "truncated": { "const": true } } },
+          "then": { "properties": { "value": { "type": "null" } } }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "bounded_create": {
+      "allOf": [
+        { "$ref": "#/$defs/payload" },
+        { "$ref": "#/$defs/untruncated_create" }
+      ]
+    },
+    "bounded_state": {
+      "allOf": [
+        { "$ref": "#/$defs/payload" },
+        { "$ref": "#/$defs/untruncated_state" }
+      ]
+    },
+    "bounded_section_write": {
+      "allOf": [
+        { "$ref": "#/$defs/payload" },
+        { "$ref": "#/$defs/untruncated_section_write" }
+      ]
+    },
+    "bounded_section_remove": {
+      "allOf": [
+        { "$ref": "#/$defs/payload" },
+        { "$ref": "#/$defs/untruncated_section_remove" }
+      ]
+    },
+    "bounded_field_set": {
+      "allOf": [
+        { "$ref": "#/$defs/payload" },
+        { "$ref": "#/$defs/untruncated_field_set" }
+      ]
+    },
+    "bounded_field_unset": {
+      "allOf": [
+        { "$ref": "#/$defs/payload" },
+        { "$ref": "#/$defs/untruncated_field_unset" }
+      ]
+    },
+    "bounded_title_set": {
+      "allOf": [
+        { "$ref": "#/$defs/payload" },
+        { "$ref": "#/$defs/untruncated_title_set" }
+      ]
+    },
+    "bounded_edge": {
+      "allOf": [
+        { "$ref": "#/$defs/payload" },
+        { "$ref": "#/$defs/untruncated_edge" }
+      ]
+    },
+    "bounded_delete": {
+      "allOf": [
+        { "$ref": "#/$defs/payload" },
+        { "$ref": "#/$defs/untruncated_delete" }
+      ]
+    },
+    "bounded_types": {
+      "allOf": [
+        { "$ref": "#/$defs/payload" },
+        { "$ref": "#/$defs/untruncated_types" }
+      ]
+    },
+    "bounded_states": {
+      "allOf": [
+        { "$ref": "#/$defs/payload" },
+        { "$ref": "#/$defs/untruncated_states" }
+      ]
+    },
+    "untruncated_create": {
+      "if": { "properties": { "truncated": { "const": false } } },
+      "then": { "properties": { "value": { "$ref": "#/$defs/create_value" } } }
+    },
+    "untruncated_state": {
+      "if": { "properties": { "truncated": { "const": false } } },
+      "then": { "properties": { "value": { "$ref": "#/$defs/state_value" } } }
+    },
+    "untruncated_section_write": {
+      "if": { "properties": { "truncated": { "const": false } } },
+      "then": { "properties": { "value": { "$ref": "#/$defs/section_write_value" } } }
+    },
+    "untruncated_section_remove": {
+      "if": { "properties": { "truncated": { "const": false } } },
+      "then": { "properties": { "value": { "$ref": "#/$defs/section_remove_value" } } }
+    },
+    "untruncated_field_set": {
+      "if": { "properties": { "truncated": { "const": false } } },
+      "then": { "properties": { "value": { "$ref": "#/$defs/field_set_value" } } }
+    },
+    "untruncated_field_unset": {
+      "if": { "properties": { "truncated": { "const": false } } },
+      "then": { "properties": { "value": { "$ref": "#/$defs/field_unset_value" } } }
+    },
+    "untruncated_title_set": {
+      "if": { "properties": { "truncated": { "const": false } } },
+      "then": { "properties": { "value": { "$ref": "#/$defs/title_set_value" } } }
+    },
+    "untruncated_edge": {
+      "if": { "properties": { "truncated": { "const": false } } },
+      "then": { "properties": { "value": { "$ref": "#/$defs/edge_value" } } }
+    },
+    "untruncated_delete": {
+      "if": { "properties": { "truncated": { "const": false } } },
+      "then": { "properties": { "value": { "$ref": "#/$defs/delete_value" } } }
+    },
+    "untruncated_types": {
+      "if": { "properties": { "truncated": { "const": false } } },
+      "then": { "properties": { "value": { "$ref": "#/$defs/types_value" } } }
+    },
+    "untruncated_states": {
+      "if": { "properties": { "truncated": { "const": false } } },
+      "then": { "properties": { "value": { "$ref": "#/$defs/states_value" } } }
+    },
+    "create_value": {
+      "type": "object",
+      "required": ["title", "type", "state"],
+      "properties": {
+        "title": { "type": "string" },
+        "type": { "type": "string" },
+        "state": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "state_value": {
+      "type": "object",
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "type": "string" },
+        "to": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "section_write_value": {
+      "type": "object",
+      "required": ["section", "content"],
+      "properties": {
+        "section": { "type": "string" },
+        "content": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "section_remove_value": {
+      "type": "object",
+      "required": ["section"],
+      "properties": { "section": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "field_set_value": {
+      "type": "object",
+      "required": ["key", "value"],
+      "properties": {
+        "key": { "type": "string" },
+        "value": true
+      },
+      "additionalProperties": false
+    },
+    "field_unset_value": {
+      "type": "object",
+      "required": ["key"],
+      "properties": { "key": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "title_set_value": {
+      "type": "object",
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "type": "string" },
+        "to": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "edge_value": {
+      "type": "object",
+      "required": ["from", "type", "to"],
+      "properties": {
+        "from": { "type": "string" },
+        "type": { "type": "string" },
+        "to": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "delete_value": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "types_value": {
+      "description": "type names the type that changes; allow and deny edit its edge rules.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["action", "type"],
+          "properties": {
+            "action": { "enum": ["add", "remove", "default"] },
+            "type": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action", "type", "edge_type", "target_type"],
+          "properties": {
+            "action": { "enum": ["allow", "deny"] },
+            "type": { "type": "string" },
+            "edge_type": { "type": "string" },
+            "target_type": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "rename: type is now named to.",
+          "type": "object",
+          "required": ["action", "type", "to"],
+          "properties": {
+            "action": { "const": "rename" },
+            "type": { "type": "string" },
+            "to": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "states_value": {
+      "description": "type names the type whose states change.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["action", "type", "state"],
+          "properties": {
+            "action": { "enum": ["add", "remove", "default"] },
+            "type": { "type": "string" },
+            "state": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action", "type", "from", "to"],
+          "properties": {
+            "action": { "enum": ["allow", "deny"] },
+            "type": { "type": "string" },
+            "from": { "type": "string" },
+            "to": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action", "type", "state", "initial"],
+          "properties": {
+            "action": { "const": "initial" },
+            "type": { "type": "string" },
+            "state": { "type": "string" },
+            "initial": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["action", "type", "mode"],
+          "properties": {
+            "action": { "const": "mode" },
+            "type": { "type": "string" },
+            "mode": { "enum": ["open", "restricted"] }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "rename: state from of type is now named to.",
+          "type": "object",
+          "required": ["action", "type", "from", "to"],
+          "properties": {
+            "action": { "const": "rename" },
+            "type": { "type": "string" },
+            "from": { "type": "string" },
+            "to": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "proposed_state": {
+      "description": "Owner-only file containing the canonical ShowResult JSON after-state.",
+      "type": "object",
+      "required": ["id", "path", "bytes", "sha256", "committed"],
+      "properties": {
+        "id": { "type": "string" },
+        "path": { "type": "string" },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "committed": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/committed_state" }]
+        }
+      },
+      "additionalProperties": false
+    },
+    "committed_state": {
+      "description": "Owner-only file containing the canonical ShowResult JSON state committed before the write; null for a mold the write creates.",
+      "type": "object",
+      "required": ["path", "bytes", "sha256"],
+      "properties": {
+        "path": { "type": "string" },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      },
+      "additionalProperties": false
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  },
+  "additionalProperties": false
+}

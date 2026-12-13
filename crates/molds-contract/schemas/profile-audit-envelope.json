@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://molds.dev/schema/profile-audit-envelope-v1.json",
+  "title": "molds profile audit envelope",
+  "type": "object",
+  "required": ["audit_version", "project", "installation_id", "candidate", "config", "types", "renames", "timeout_seconds", "output_limit_bytes"],
+  "properties": {
+    "audit_version": { "const": 1 },
+    "project": { "$ref": "#/$defs/project_name" },
+    "installation_id": { "$ref": "#/$defs/installation_id" },
+    "candidate": { "$ref": "#/$defs/pin" },
+    "config": { "type": "object" },
+    "types": { "type": "array", "items": { "$ref": "#/$defs/type" } },
+    "renames": {
+      "description": "The renames the activation applies before this audit, or null. The molds the auditor reads still carry the names they had before them.",
+      "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/renames" }]
+    },
+    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 31536000 },
+    "output_limit_bytes": { "type": "integer", "minimum": 1, "maximum": 67108864 }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "project_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{0,15}$"
+    },
+    "pin": {
+      "type": "object",
+      "required": ["name", "version", "digest"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "digest": { "$ref": "#/$defs/sha256" }
+      },
+      "additionalProperties": false
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "installation_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "type": {
+      "type": "object",
+      "required": ["name", "is_default", "transition_mode", "states", "transitions", "edge_rules"],
+      "properties": {
+        "name": { "type": "string" },
+        "is_default": { "type": "boolean" },
+        "transition_mode": { "enum": ["open", "restricted"] },
+        "states": { "type": "array", "items": { "$ref": "#/$defs/state" } },
+        "transitions": { "type": "array", "items": { "$ref": "#/$defs/transition" } },
+        "edge_rules": { "type": "array", "items": { "$ref": "#/$defs/edge_rule" } }
+      },
+      "additionalProperties": false
+    },
+    "state": {
+      "type": "object",
+      "required": ["name", "is_default", "is_initial"],
+      "properties": {
+        "name": { "type": "string" },
+        "is_default": { "type": "boolean" },
+        "is_initial": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "transition": {
+      "type": "object",
+      "required": ["from", "to"],
+      "properties": { "from": { "type": "string" }, "to": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "edge_rule": {
+      "type": "object",
+      "required": ["edge_type", "target_type"],
+      "properties": { "edge_type": { "type": "string" }, "target_type": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "renames": {
+      "description": "Old type names to new ones, and per type, by its new name, old state names to new ones; all apply at once.",
+      "type": "object",
+      "required": ["from_version", "types", "states"],
+      "properties": {
+        "from_version": { "type": "string" },
+        "types": { "type": "object", "additionalProperties": { "type": "string" } },
+        "states": {
+          "type": "object",
+          "additionalProperties": { "type": "object", "additionalProperties": { "type": "string" } }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

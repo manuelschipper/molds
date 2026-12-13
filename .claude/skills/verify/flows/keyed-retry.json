@@ -1,0 +1,29 @@
+{
+  "description": "Retrying a write with the same idempotency key returns the stored result instead of writing again.",
+  "steps": [
+    {
+      "name": "create the project",
+      "run": ["molds", "projects", "create", "demo", "--json"]
+    },
+    {
+      "name": "keyed create",
+      "run": ["molds", "--project", "demo", "create", "Once", "--idempotency-key", "create-once", "--json"],
+      "expect": {"json": {"/result/id": "demo-1", "/result/revision": 1, "/result/reused": false}}
+    },
+    {
+      "name": "the retry returns the stored result",
+      "run": ["molds", "--project", "demo", "create", "Once", "--idempotency-key", "create-once", "--json"],
+      "expect": {"json": {"/result/id": "demo-1", "/result/revision": 1, "/result/reused": true}}
+    },
+    {
+      "name": "only one mold exists",
+      "run": ["molds", "sql", "select count(*)::int as molds from api_v1.molds", "--json"],
+      "expect": {"json": {"/result/rows/0/molds": 1}}
+    },
+    {
+      "name": "the same key with different input is refused",
+      "run": ["molds", "--project", "demo", "create", "Twice", "--idempotency-key", "create-once", "--json"],
+      "expect": {"exit": 23, "json": {"/error": "key_mismatch"}}
+    }
+  ]
+}
